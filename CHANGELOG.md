@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.14
+
+### New Features
+
+- Add ship-preview, shortcode expansion, nbdev delegation, pyskills entry point, ship-pages runner option, and tomlkit/fastgit refactors ([#54](https://github.com/AnswerDotAI/fastship/issues/54))
+
+
 ## 0.1.13
 
 ### New Features
