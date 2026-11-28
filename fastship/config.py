@@ -1,36 +1,41 @@
 "Core project configuration and version bumping for `fastship`."
 
 __all__ = [
-    "GH_HOST", "DEFAULT_LABEL_GROUPS", "PYPROJ", "INIT_PY", "RE_VERSION_ANY",
+    "DEFAULT_LABEL_GROUPS", "PYPROJ", "INIT_PY",
     "PyprojectConfig", "ShipConfig", "RustConfig", "NpmConfig", "CrateConfig",
-    "find_marker", "find_pyproject", "find_project", "project_root", "ship_cfg",
-    "is_uv_workspace", "is_maturin_project", "project_type", "norm_mod",
-    "find_pkg_path", "gh_only", "is_nbdev_py", "git_cmd", "git_has_changes", "branch",
-    "parse_repo", "gh_url", "pages_url", "q", "write_lines", "fmt_toml_val",
-    "toml_section_bounds", "replace_toml_section_key", "ensure_toml_section",
+    "toml_set", "find_project", "ship_cfg", "is_maturin_project", "project_type",
+    "find_pkg_path", "gh_only", "is_nbdev", "is_nbdev_py", "git_cmd", "branch",
+    "parse_repo", "gh_url", "pages_url",
     "get_config", "get_rs_config", "get_npm_config", "get_crate_config",
-    "read_version", "set_version", "bump_version", "version_copies",
-    "write_npm_version", "cargo_bump", "ship_bump", "ship_rs_bump",
+    "version_copies", "write_npm_version", "cargo_bump", "ship_bump",
 ]
 
-import os, re, shlex
+import json, os, re, shlex, subprocess
+import tomlkit
 from dataclasses import dataclass, field
 
 from fastcore.all import *  # Path, nested_idx, partial, run, repo_details, call_parse, CliError
 from fastcore.project import *
 from fastcore.project import find_pkg_path as _fc_find_pkg_path
 
-GH_HOST = "https://api.github.com"
 DEFAULT_LABEL_GROUPS = dict(breaking="Breaking Changes", enhancement="New Features", bug="Bugs Squashed")
 PYPROJ = "pyproject.toml"
 INIT_PY = "__init__.py"
-RE_VERSION_ANY = re.compile(r"^__version__\s*=.*$", re.MULTILINE)
 _MARKER_TYPES = {PYPROJ: "py", "package.json": "npm", "Cargo.toml": "crate"}
 
 
-def q(s) -> str: return shlex.quote(str(s))
-
-def write_lines(p: Path, lines: list[str]): p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+def toml_set(p: Path, section: str, items: dict, replace: bool = True):
+    "Update `items` inside dotted `[section]` of TOML file `p` via `tomlkit`, preserving comments and formatting."
+    doc = tomlkit.parse(p.read_text(encoding="utf-8"))
+    tbl, parts = doc, section.split(".")
+    for k in parts[:-1]: tbl = tbl.setdefault(k, tomlkit.table(is_super_table=True))
+    tbl = tbl.setdefault(parts[-1], tomlkit.table())
+    existing = {k.lower(): k for k in tbl}
+    for k, v in items.items():
+        if k.lower() in existing:
+            if replace: tbl[existing[k.lower()]] = v
+        else: tbl[k] = v
+    write_if_changed(p, tomlkit.dumps(doc))
 
 def ship_cfg(data: dict) -> dict: return nested_idx(data, "tool", "fastship") or {}
 
@@ -39,10 +44,17 @@ def gh_url(org: str, proj: str) -> str: return f"https://github.com/{org}/{proj}
 def pages_url(org: str, proj: str) -> str: return f"https://{org}.github.io/{proj}/"
 
 
+def _req_marker(fname: str, start: Path | None = None) -> Path:
+    if d := find_file_parents(fname, start): return (d/fname).resolve()
+    raise FileNotFoundError(f"Could not find {fname} (searched parents from {Path(start or '.').expanduser().resolve()})")
+
+
 def find_project(start: Path | None = None) -> tuple[str, Path]:
     "Nearest project marker up the tree: ('py', pyproject.toml), ('npm', package.json), or ('crate', Cargo.toml), in that priority order."
-    p = find_marker(start, *_MARKER_TYPES)
-    return _MARKER_TYPES[p.name], p
+    hits = [(d, f) for f in _MARKER_TYPES if (d := find_file_parents(f, start))]
+    if not hits: raise FileNotFoundError(f"Could not find {' or '.join(_MARKER_TYPES)}")
+    d, f = max(hits, key=lambda x: len(x[0].parts))
+    return _MARKER_TYPES[f], (d/f).resolve()
 
 
 def find_pkg_path(root: Path, data: dict) -> Path:
@@ -70,21 +82,23 @@ def project_type(root: Path, data: dict) -> str:
     return "python"
 
 
+def is_nbdev(data: dict) -> bool:
+    "True when `pyproject.toml` `data` defines a `[tool.nbdev]` table."
+    return "nbdev" in (data.get("tool") or {})
+
+
 def is_nbdev_py(root: Path, data: dict) -> bool:
     "True for nbdev Python projects whose version lives in `__init__.py`."
-    return (nested_idx(data, "project", "version") is None and nested_idx(data, "tool", "nbdev") is not None
+    return (nested_idx(data, "project", "version") is None and is_nbdev(data)
         and project_type(root, data) == "python" and not gh_only(root, data))
 
 
 def git_cmd(cmd: str, default: str = "", path: Path = None) -> str:
     "Run `git {cmd}` in `path` (default: the current directory) and return its stripped output, or `default` when git fails or prints nothing."
-    try: return run(f"git -C {q(path)} {cmd}" if path else f"git {cmd}").strip() or default
+    try:
+        r = subprocess.run(["git", *shlex.split(cmd)], cwd=path, capture_output=True, text=True, check=True)
+        return r.stdout.strip() or default
     except Exception: return default
-
-
-def git_has_changes() -> bool:
-    "Return `True` if the current git worktree has staged or unstaged changes."
-    return bool(run("git status --porcelain --untracked-files=no").strip())
 
 
 def branch(ship: dict = None) -> str:
@@ -217,7 +231,7 @@ class NpmConfig:
 
 def get_npm_config(start: str | Path | None = None) -> NpmConfig:
     "Load fastship config for an npm (package.json, no pyproject.toml) project."
-    pkg_json = find_marker(start, "package.json")
+    pkg_json = _req_marker("package.json", start)
     return NpmConfig(root=pkg_json.parent, pkg_json=pkg_json, name=pkg_json.read_json().get("name", ""), branch=branch())
 
 
@@ -235,7 +249,7 @@ class CrateConfig:
 
 def get_crate_config(start: str | Path | None = None) -> CrateConfig:
     "Load fastship config for a pure-Rust crate (Cargo.toml, no pyproject.toml)."
-    manifest = find_marker(start, "Cargo.toml")
+    manifest = _req_marker("Cargo.toml", start)
     name = nested_idx(manifest.read_toml(), "package", "name") or ""
     return CrateConfig(root=manifest.parent, manifest_path=manifest, name=name, branch=branch())
 
@@ -246,16 +260,18 @@ def get_crate_config(start: str | Path | None = None) -> CrateConfig:
 
 def _write_config_version(cfg: ShipConfig, version: str):
     "Write `version` to `[project].version` when the pyproject sets it statically, else to `__version__` in the package's `__init__.py`."
-    if nested_idx(cfg.pyproject.read_toml(), "project", "version") is not None: replace_toml_section_key(cfg.pyproject, "project", "version", version)
+    if nested_idx(cfg.pyproject.read_toml(), "project", "version") is not None: toml_set(cfg.pyproject, "project", {"version": version})
     else: set_version(cfg.init_file, version)
 
 
 def write_npm_version(pkg_json: Path, version: str):
-    "Rewrite the `version` field in place, preserving the file's formatting."
+    "Rewrite the top-level `version` field in `pkg_json`, preserving detected indentation."
     txt = pkg_json.read_text(encoding="utf-8")
-    new, n = re.subn(r'("version"\s*:\s*)"[^"]*"', rf'\g<1>"{version}"', txt, count=1)
-    if not n: raise ValueError(f"No version field found in {pkg_json}")
-    pkg_json.write_text(new, encoding="utf-8")
+    data = json.loads(txt)
+    if "version" not in data: raise ValueError(f"No version field found in {pkg_json}")
+    data["version"] = version
+    m = re.search(r'^\n*\{\r?\n([ \t]+)"', txt)
+    pkg_json.write_text(json.dumps(data, indent=m.group(1) if m else 2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def version_copies(old: str, version_files: list[Path]) -> dict[Path, str]:
@@ -279,7 +295,7 @@ def _bump(old: str, write, version_files: list[Path] = (), part: int = None, unb
 
 def cargo_bump(cfg, part: int = None, unbump: bool = False):
     "Bump the version in Cargo.toml (`[package]`, or `[workspace.package]` when inherited), printing old and new."
-    write = partial(replace_toml_section_key, cfg.manifest_path, _cargo_version_section(cfg.manifest_path), "version")
+    write = lambda v: toml_set(cfg.manifest_path, _cargo_version_section(cfg.manifest_path), {"version": v})
     return _bump(cfg.version, write, cfg.version_files, part, unbump)
 
 
@@ -287,10 +303,6 @@ def _npm_bump(part: int = None, unbump: bool = False):
     cfg = get_npm_config()
     return _bump(cfg.version, partial(write_npm_version, cfg.pkg_json), part=part, unbump=unbump)
 
-
-def ship_rs_bump(part: int = 2, unbump: bool = False):
-    "Bump the version in Cargo.toml (`[package]`, or `[workspace.package]` when inherited)."
-    cargo_bump(get_rs_config(), part=part, unbump=unbump)
 
 
 @call_parse
@@ -302,7 +314,7 @@ def ship_bump(
     ftype, pyproj = find_project()
     if ftype == "npm": _npm_bump(part=part, unbump=unbump)
     elif ftype == "crate": cargo_bump(get_crate_config(), part=part, unbump=unbump)
-    elif project_type(pyproj.parent, (data := pyproj.read_toml())) == "rust": ship_rs_bump(part=part, unbump=unbump)
+    elif project_type(pyproj.parent, (data := pyproj.read_toml())) == "rust": cargo_bump(get_rs_config(), part=part, unbump=unbump)
     else:
         cfg = get_config()
         _bump(cfg.version, partial(_write_config_version, cfg), cfg.version_files, part, unbump)

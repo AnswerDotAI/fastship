@@ -20,10 +20,10 @@ classifiers = [
   "Topic :: Software Development :: Version Control :: Git",
 ]
 
-dependencies = ["fastcore>=2.3.1"]
+dependencies = ["fastcore>=2.3.3", "tomlkit>=0.13"]
 
 [project.optional-dependencies]
-docs = ["pyskills>=0.0.39"]
+docs = ["pyskills>=0.0.40"]
 release = [
   "fastship[docs]",
   "ghapi>=2.1.4",
@@ -45,6 +45,7 @@ ship-bump = "fastship.config:ship_bump"
 ship-pypi = "fastship.release:ship_pypi"
 ship-pages = "fastship.release:ship_pages"
 ship-docs = "fastship.docs:ship_docs"
+ship-preview = "fastship.docs:ship_preview"
 ship-llms = "fastship.docs:ship_llms"
 ship-changelog = "fastship.release:ship_changelog"
 ship-gh = "fastship.release:ship_release_gh"
@@ -58,6 +59,9 @@ ship-rs-build = "fastship.release:ship_rs_build"
 ship-zig-new = "fastship.release:ship_zig_new"
 ship-zig-build = "fastship.release:ship_zig_build"
 ship-npm-init = "fastship.release:ship_npm_init"
+
+[project.entry-points.pyskills]
+fastship = "fastship.skill"
 
 [tool.setuptools.dynamic]
 version = { attr = "fastship.__version__" }

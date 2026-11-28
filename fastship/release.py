@@ -1,26 +1,22 @@
-"""Local-first release helpers for non-nbdev Python projects.
-
-`fastship` is inspired by the tight, simple workflow in `nbdev.release`:
-bump a plain `__version__`, upload with `python -m build` + `twine`,
-and create GitHub releases directly via `ghapi` (no GitHub Actions required).
-"""
+"Local-first release, changelog, Pages, and scaffolding helpers for `fastship` projects."
 
 
-__all__ = ["GH_HOST", "DEFAULT_LABEL_GROUPS", "ShipConfig", "RustConfig", "NpmConfig", "CrateConfig", "get_config", "get_rs_config", "get_npm_config", "get_crate_config", "bump_version", "Release",
-    "ship_bump", "ship_pages", "ship_llms", "ship_pypi", "ship_changelog", "ship_release_gh", "ship_release", "ship_new", "ship_pr",
-    "ship_rs_new", "ship_rs_init", "ship_rs_build", "ship_rs_bump", "ship_npm_init", "ship_zig_new", "ship_zig_build"]
+__all__ = ["Release", "ship_pages", "ship_pypi", "ship_changelog", "ship_release_gh", "ship_release",
+    "ship_new", "ship_pr", "ship_rs_new", "ship_rs_init", "ship_rs_build", "ship_npm_init", "ship_zig_new", "ship_zig_build"]
 
-import os, re, sys, shutil, subprocess, importlib.resources
-import yaml
+import ast, os, re, shlex, sys, shutil, subprocess, importlib.resources
+import tomlkit, yaml
 
 from fastcore.all import *  # Path, nested_idx, run, call_parse, CliError, ...
 from fastgit import Git
 from ghapi.core import GhApi, APIError
 import nbdev.config, nbdev.release
 
+from fastcore.project import *
+from fastcore.pyparse import parse_py
 from fastship.config import *
 from fastship.config import branch as default_branch
-from fastship.docs import refresh_llms, ship_llms
+from fastship.docs import refresh_llms
 
 _NEW_VERSION = "0.1.0"
 _GH_ORG = "AnswerDotAI"
@@ -28,7 +24,6 @@ _ZIG_REQ = "ziglang==0.16.0"
 _MATURIN_REQ = "maturin>=1.13,<2.0"
 _FASTWS_REQ = "fastws-cli>=0.0.42"
 _RS_DEV_DEPS = ["fastship[all]", _MATURIN_REQ, _FASTWS_REQ, "pytest"]
-_BUMP_COMMIT = 'git commit -am "bump [skip ci]"'
 
 
 def _load_release_yml(root: Path) -> dict | None:
@@ -71,35 +66,15 @@ def _gh_api(owner:str = None, repo:str = None, token:str = None, root:Path = Non
 
 def _ensure_project_dynamic_version(p:Path):
     "Make `[project]` use maturin's Cargo.toml-derived version."
-    data = p.read_toml()
-    proj = data.get("project") or {}
-    dyn = proj.get("dynamic") or []
-    if not isinstance(dyn, list): raise ValueError(f"{p} [project].dynamic must be a list")
-    if "version" not in dyn: dyn.append("version")
-
-    lines = p.read_text(encoding="utf-8").splitlines()
-    start, end = toml_section_bounds(lines, "project")
-    if start is None: raise ValueError(f"Could not find [project] in {p}")
-
-    for i in range(end - 1, start, -1):
-        if re.match(r"^\s*version\s*=", lines[i]):
-            del lines[i]
-            end -= 1
-
-    dynamic_range = None
-    name_idx = None
-    for i in range(start + 1, end):
-        if re.match(r"^\s*dynamic\s*=", lines[i]):
-            j = i + 1
-            if "[" in lines[i] and "]" not in lines[i]:
-                while j < end and "]" not in lines[j]: j += 1
-                j = min(j + 1, end)
-            dynamic_range = (i, j)
-        if re.match(r"^\s*name\s*=", lines[i]): name_idx = i
-    val = f"dynamic = {fmt_toml_val(dyn)}"
-    if dynamic_range is not None: lines[dynamic_range[0]:dynamic_range[1]] = [val]
-    else: lines.insert((name_idx or start) + 1, val)
-    write_lines(p, lines)
+    doc = tomlkit.parse(p.read_text(encoding="utf-8"))
+    if "project" not in doc: raise ValueError(f"Could not find [project] in {p}")
+    proj = doc["project"]
+    proj.pop("version", None)
+    dyn = proj.get("dynamic")
+    if dyn is None: proj["dynamic"] = ["version"]
+    elif not isinstance(dyn, list): raise ValueError(f"{p} [project].dynamic must be a list")
+    elif "version" not in dyn: dyn.append("version")
+    write_if_changed(p, tomlkit.dumps(doc))
 
 
 def _rs_module_name(data:dict) -> str | None:
@@ -141,18 +116,19 @@ def _ensure_py_runtime_version(root:Path, data:dict):
     init = root / (nested_idx(data, "tool", "maturin", "python-source") or "python") / pkg / INIT_PY
     if not init.exists(): return
     txt = init.read_text(encoding="utf-8")
-    if not RE_VERSION_ANY.search(txt): return
-
-    lines = [ln for ln in txt.splitlines() if not RE_VERSION_ANY.match(ln)]
-    import_pat = re.compile(rf"^from\s+({re.escape(pkg + '.' + ext)}|\.{re.escape(ext)})\s+import\s+(.+)$")
-    for i, ln in enumerate(lines):
-        m = import_pat.match(ln)
-        if not m: continue
-        names = [o.strip() for o in m.group(2).split(",")]
-        if "__version__" not in names: names.insert(0, "__version__")
-        lines[i] = f"from {m.group(1)} import {', '.join(names)}"
-        write_lines(init, lines)
-        return
+    parsed = parse_py(txt)
+    if "__version__" not in parsed.assigns: return
+    for node in parsed.node.body:
+        if isinstance(node, ast.ImportFrom) and ((node.level == 0 and node.module == f"{pkg}.{ext}") or (node.level == 1 and node.module == ext)):
+            if any(a.name == "*" for a in node.names): continue
+            names = [f"{a.name} as {a.asname}" if a.asname else a.name for a in node.names]
+            if not any((a.asname or a.name) == "__version__" for a in node.names): names.insert(0, "__version__")
+            mod_ref = f".{ext}" if node.level == 1 else f"{pkg}.{ext}"
+            lines = txt.splitlines()
+            lines[node.lineno - 1:node.end_lineno] = [f"from {mod_ref} import {', '.join(names)}"]
+            write_if_changed(init, "\n".join(lines) + "\n")
+            set_py_var(init, "__version__", None)
+            return
     _warn(f"found literal __version__ in {init} but could not find a simple import from `{pkg}.{ext}`; left Python wrapper unchanged")
 
 
@@ -202,9 +178,10 @@ async def _prepare_release(rel, no_changelog:bool = False, no_editor:bool = Fals
     if not yes and not input("Make release now? (y/n) ").lower().startswith("y"): sys.exit(1)
 
 
-def _commit_release():
-    if git_has_changes(): run("git commit -am release")
-    run("git push")
+def _commit_release(root: Path = Path(".")):
+    g = Git(root, raise_exc=True)
+    if g.status(porcelain=True, untracked_files="no").strip(): g.commit("-am", "release")
+    g.push()
 
 
 def _build_dist(cfg, wheel_only:bool = False, quiet:bool = False):
@@ -239,6 +216,7 @@ def ship_pypi(
 @call_parse
 async def ship_pages(
     token: str = None,  # GitHub token (FASTSHIP_TOKEN/GITHUB_TOKEN/token file used otherwise)
+    runner: str = "ubuntu-latest",  # GitHub Actions runner label (e.g. macos-latest)
 ):
     "Configure GitHub Pages Actions docs workflow (`.github/workflows/docs.yml`), remove legacy Jekyll files, and enable Pages."
     root, data, pyproj = project_root()
@@ -247,7 +225,7 @@ async def ship_pages(
     backend = nested_idx(data, "build-system", "build-backend") or ""
     install = "" if skip_install else (_fastws_docs_install(nested_idx(data, "project", "name") or root.name) if rust and "fastws.build_backend" in backend else None)
     wf = root/".github"/"workflows"/"docs.yml"
-    if not wf.exists() and not (root/".github"/"workflows"/"docs.yaml").exists(): _write(wf, _template_docs_workflow(rust=rust, install=install))
+    if not wf.exists() and not (root/".github"/"workflows"/"docs.yaml").exists(): wf.mk_write(_template_docs_workflow(rust=rust, install=install, runner=runner))
     if (root/"_config.yml").exists(): (root/"_config.yml").unlink()
     if (root/"_layouts").is_dir(): shutil.rmtree(root/"_layouts")
     gh = _gh_api(token=token)
@@ -257,13 +235,13 @@ async def ship_pages(
         await gh.repos.update_information_about_pages_site(build_type="workflow")
         pages = await gh.repos.get_pages()
     await gh.repos.update(homepage=pages.html_url)
-    if pyproj is not None: ensure_toml_section(pyproj, "project.urls", {"Documentation": pages.html_url.rstrip("/") + "/"})
+    if pyproj is not None: toml_set(pyproj, "project.urls", {"Documentation": pages.html_url.rstrip("/") + "/"}, replace=False)
     print(f"GitHub Pages enabled: {pages.html_url}")
     return pages.html_url
 
 
 def _refresh_llms(root: Path, data: dict) -> list[Path]:
-    return (nbdev.config.update_llms_txt(root) or []) if nested_idx(data, "tool", "nbdev") is not None else refresh_llms(root, data)
+    return (nbdev.config.update_llms_txt(root) or []) if is_nbdev(data) else refresh_llms(root, data)
 
 
 def _stage_llms(root: Path, paths: list[Path]):
@@ -302,16 +280,17 @@ async def ship_release_gh(
         return await nbr.release_gh(token=token, repo=repo, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
     rel = Release(repo=repo, token=token)
     await _prepare_release(rel, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
-    _commit_release()
+    _commit_release(rel.cfg.root)
     print(f"GitHub release created: {(await rel.release()).cfg.version}")
 
 
 
-def _bump_and_push():
+def _bump_and_push(root: Path = Path(".")):
     "Bump the version, then commit and push it with a message that skips GitHub Actions `push` workflows."
     ship_bump()
-    run(_BUMP_COMMIT)
-    run("git push")
+    g = Git(root, raise_exc=True)
+    g.commit("-am", "bump [skip ci]")
+    g.push()
 
 
 def _ship_tag_release(kind:str):
@@ -319,15 +298,16 @@ def _ship_tag_release(kind:str):
     cfg = dict(crate=get_crate_config, rust=get_rs_config, npm=get_npm_config).get(kind, get_config)()
     version_copies(cfg.version, getattr(cfg, "version_files", ()))
     os.chdir(cfg.root)
-    if git_has_changes(): raise CliError("Uncommitted changes: commit or stash before releasing")
+    g = Git(cfg.root, raise_exc=True)
+    if g.status(porcelain=True, untracked_files="no").strip(): raise CliError("Uncommitted changes: commit or stash before releasing")
     if isinstance(cfg, PyprojectConfig) and (changed := _refresh_llms(cfg.root, cfg.data)):
-        msg = "update llms" if nested_idx(cfg.data, "tool", "nbdev") is not None else "update llms [skip ci]"
+        msg = "update llms" if is_nbdev(cfg.data) else "update llms [skip ci]"
         _commit_llms(cfg.root, changed, msg)
     version, tag = cfg.version, f"v{cfg.version}"
-    run(f"git tag -a {q(tag)} -m {q(tag)}")
-    run(f"git push origin {q(cfg.branch)}")
-    run(f"git push origin {q(tag)}")
-    _bump_and_push()
+    g.tag("-a", tag, "-m", tag)
+    g.push("origin", cfg.branch)
+    g.push("origin", tag)
+    _bump_and_push(cfg.root)
     print(f"Release started: {tag}")
     return version
 
@@ -354,7 +334,7 @@ async def ship_release(
         _commit_llms(proj.parent, _refresh_llms(proj.parent, data))
         await ship_release_gh(token=token, repo=repo, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
         ship_pypi(repository=repository, wheel_only=wheel_only, verbose=verbose)
-        _bump_and_push()
+        _bump_and_push(proj.parent)
         return
     if kind != "python":
         _ship_tag_release(kind)
@@ -363,12 +343,12 @@ async def ship_release(
     await _prepare_release(rel, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
     _stage_llms(rel.cfg.root, _refresh_llms(rel.cfg.root, rel.cfg.data))
     if not rel.cfg.gh_only: _build_dist(rel.cfg, wheel_only=wheel_only)
-    _commit_release()
+    _commit_release(rel.cfg.root)
     version = rel.cfg.version
     await rel.release()
     print(f"GitHub release created: {version}")
     if not rel.cfg.gh_only: _upload_dist(repository=repository, verbose=verbose)
-    _bump_and_push()
+    _bump_and_push(rel.cfg.root)
     print(f"Released {version}")
 
 
@@ -383,10 +363,10 @@ def ship_rs_init(
     if not is_maturin_project(data): raise CliError(f"{pyproj} does not look like a maturin project")
     if not (root/"Cargo.toml").exists(): raise CliError(f"Missing {root/'Cargo.toml'}")
     _ensure_project_dynamic_version(pyproj)
-    ensure_toml_section(pyproj, "project.optional-dependencies", dict(dev=_RS_DEV_DEPS))
+    toml_set(pyproj, "project.optional-dependencies", dict(dev=_RS_DEV_DEPS), replace=False)
     _ensure_rs_runtime_version(root, data)
     _ensure_py_runtime_version(root, data)
-    ensure_toml_section(pyproj, "tool.fastship", dict(branch=branch or default_branch(ship_cfg(data))), replace=force)
+    toml_set(pyproj, "tool.fastship", dict(branch=branch or default_branch(ship_cfg(data))), replace=force)
     print(f"Updated {pyproj}")
 
 
@@ -418,11 +398,11 @@ def ship_npm_init(
         ship = ship_cfg(data)
         vf = list(ship.get("version-files") or [])
         if "package.json" not in vf: vf.append("package.json")
-        ensure_toml_section(marker, "tool.fastship", {"branch": branch or default_branch(ship), "release": "tag", "version-files": vf}, replace=True)
+        toml_set(marker, "tool.fastship", {"branch": branch or default_branch(ship), "release": "tag", "version-files": vf}, replace=True)
         print(f"Updated {marker}")
     has_build = bool((pkg.get("scripts") or {}).get("build"))
     has_deps = bool(pkg.get("dependencies") or pkg.get("devDependencies"))
-    _write(wf, _template_npm_workflow(py=is_py, has_build=has_build, has_deps=has_deps))
+    wf.mk_write(_template_npm_workflow(py=is_py, has_build=has_build, has_deps=has_deps))
     print(f"Wrote {wf}")
     return wf
 
@@ -438,11 +418,8 @@ def ship_rs_build(
     r"Build a wheel through the project's configured PEP 517 backend."
     cfg = get_rs_config()
     os.chdir(cfg.root)
-    options = ['--profile', q(profile)]
-    if target: options += ['--target', q(target)]
-    if args: options.append(args)
-    config = q('maturin.build-args=' + ' '.join(options))
-    run(f'{q(sys.executable)} -m build --wheel --outdir {q(outdir)} -C {config}')
+    options = ["--profile", profile] + (["--target", target] if target else []) + (shlex.split(args) if args else [])
+    subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", outdir, "-C", "maturin.build-args=" + " ".join(options)], check=True)
 
 
 @call_parse
@@ -490,52 +467,38 @@ def _names(name:str, package:str = None) -> tuple[str, str]:
 
 def _authors_toml(proj_name:str)->str:
     "pyproject `authors` entry from git's global config, else a generic contributors entry."
-    name,email = git_cmd("config --get user.name"),git_cmd("config --get user.email")
-    if not name: return f'{{name = "{proj_name} contributors"}}'
-    return f'{{name = "{name}", email = "{email}"}}' if email else f'{{name = "{name}"}}'
+    name, email = git_cmd("config --get user.name"), git_cmd("config --get user.email")
+    t = tomlkit.inline_table()
+    t["name"] = name or f"{proj_name} contributors"
+    if name and email: t["email"] = email
+    return t.as_string()
 
 
 def _fastws_docs_install(proj:str) -> str:
     return f"uv pip install --system --config-settings-package {proj}:metadata-only=1 -e . fastws-cli\ncargo develop"
 
-def _template_docs_workflow(rust:bool = False, install:str = None) -> str:
-    opts = []
-    if rust: opts += ["rust: 'true'", "r2-url: ${{ secrets.SCCACHE_R2 }}"]
-    if install == "": opts.append("install: ''")
-    elif install:
-        body = "\n".join(f"            {ln}" for ln in install.splitlines())
-        opts.append(f"install: |\n{body}")
-    with_blk = ("\n        with:\n" + "\n".join(f"          {o}" for o in opts)) if opts else ""
-    return f"""name: Docs
+class _YamlDumper(yaml.SafeDumper): pass
+_YamlDumper.add_representer(str, lambda d, s: d.represent_scalar("tag:yaml.org,2002:str", s, style="|" if "\n" in s else None))
+_YamlDumper.add_representer(type(None), lambda d, _: d.represent_scalar("tag:yaml.org,2002:null", ""))
 
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{{{ steps.docs.outputs.page_url }}}}
-    steps:
-      - id: docs
-        uses: {_ACTIONS['fastship_docs']}{with_blk}
-"""
-
-def _write(p:Path, s:str):
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(s, encoding="utf-8")
+def _template_docs_workflow(rust:bool = False, install:str = None, runner:str = "ubuntu-latest") -> str:
+    step = {"id": "docs", "uses": _ACTIONS["fastship_docs"]}
+    opts = {}
+    if rust: opts |= {"rust": "true", "r2-url": "${{ secrets.SCCACHE_R2 }}"}
+    if install is not None: opts["install"] = install
+    if opts: step["with"] = opts
+    wf = {
+        "name": "Docs",
+        "on": {"push": {"branches": ["main"]}, "workflow_dispatch": None},
+        "permissions": {"contents": "read", "pages": "write", "id-token": "write"},
+        "concurrency": {"group": "pages", "cancel-in-progress": False},
+        "jobs": {"deploy": {
+            "runs-on": runner,
+            "environment": {"name": "github-pages", "url": "${{ steps.docs.outputs.page_url }}"},
+            "steps": [step],
+        }},
+    }
+    return yaml.dump(wf, Dumper=_YamlDumper, sort_keys=False)
 
 def _read_asset(name:str)->str: return importlib.resources.files("fastship").joinpath(*Path(name).parts).read_text(encoding="utf-8")
 
@@ -546,7 +509,7 @@ def _scaffold(root:Path, files:dict, force:bool = False) -> Path:
         if not force: raise FileExistsError(f"{root} already exists (use force=True to overwrite)")
         shutil.rmtree(root)
     files = {"LICENSE": _read_asset("LICENSE"), ".gitignore": _template_gitignore(), **files}
-    for name, text in files.items(): _write(root/name, text)
+    for name, text in files.items(): (root/name).mk_write(text)
     return root
 
 def _created(root:Path, *cmds:str) -> Path:
@@ -585,20 +548,21 @@ def _pyproject(
 ) -> str:
     "Text of a scaffolded `pyproject.toml`."
     url = gh_url(gh_org, proj)
-    fastship = "\n".join(f"{k} = {fmt_toml_val(v)}" for k, v in {"branch": "main", **(ship or {})}.items())
-    return "\n\n".join([f'[build-system]\nrequires = {fmt_toml_val(requires)}\nbuild-backend = "{backend}"',
+    tv = lambda v: tomlkit.item(list(v) if isinstance(v, tuple) else v).as_string()
+    fastship = "\n".join(f"{k} = {tv(v)}" for k, v in {"branch": "main", **(ship or {})}.items())
+    return "\n\n".join([f'[build-system]\nrequires = {tv(requires)}\nbuild-backend = {tv(backend)}',
         f"""[project]
-name = "{proj}"
+name = {tv(proj)}
 dynamic = ["version"]
-description = "{desc}"
+description = {tv(desc)}
 readme = "README.md"
 requires-python = ">=3.11"
-license = {license or fmt_toml_val(_LICENSE)}
+license = {license or tv(_LICENSE)}
 authors = [{_authors_toml(proj)}]
-classifiers = {fmt_toml_val(classifiers)}
-dependencies = {fmt_toml_val(deps)}""",
-        "[project.optional-dependencies]\n" + "\n".join(f"{k} = {fmt_toml_val(v)}" for k, v in ({**(extras or {}), "dev": dev}).items()),
-        f'[project.urls]\nHomepage = "{url}"\nDocumentation = "{pages_url(gh_org, proj)}"\nRepository = "{url}"\nIssues = "{url}/issues"',
+classifiers = {tv(classifiers)}
+dependencies = {tv(deps)}""",
+        "[project.optional-dependencies]\n" + "\n".join(f"{k} = {tv(v)}" for k, v in ({**(extras or {}), "dev": dev}).items()),
+        f'[project.urls]\nHomepage = {tv(url)}\nDocumentation = {tv(pages_url(gh_org, proj))}\nRepository = {tv(url)}\nIssues = {tv(f"{url}/issues")}',
         f"[tool.fastship]\n{fastship}", *tool]) + "\n"
 
 def _setuptools_tables(pkg:str) -> list[str]:
@@ -1181,7 +1145,7 @@ async def ship_pr(
     g = Git(path, raise_exc=True)
     if not g.exists: raise CliError("Not a git repository")
 
-    try: default = g.remote('show', 'origin').split("HEAD branch:")[1].split()[0]
+    try: default = g.symbolic_ref('refs/remotes/origin/HEAD', short=True).strip().removeprefix('origin/')
     except Exception: default = "main"
 
     current = g.branch(show_current=True).strip()

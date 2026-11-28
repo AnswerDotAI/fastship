@@ -10,7 +10,7 @@ Tiny, local-first release tools for modern Python projects.
 
 ```bash
 pip install 'fastship[all]'      # full CLI (release, docs, scaffolding)
-pip install 'fastship[docs]'     # docs generation only (ship-docs, ship-llms)
+pip install 'fastship[docs]'     # docs generation only (ship-docs, ship-preview, ship-llms)
 pip install fastship             # minimal core (ship-bump)
 ```
 
@@ -86,16 +86,16 @@ For a permanently wheel-only project:
 wheel-only = true
 ```
 
-### `ship-docs`
+### `ship-docs` and `ship-preview`
 
-Build a pure-Markdown Quarto documentation site (HTML + `.html.md` + `llms.txt`, zero Jupyter) from `README.md`, optional `docs/*.md`, code docstrings/docments, and `pkg/skill.py`:
+Build or live-preview a pure-Markdown Quarto documentation site (HTML + `.html.md` + `llms.txt`, zero Jupyter) from `README.md`, optional `docs/*.md`, and `pkg/skill.py`:
 
 ```bash
 ship-docs                # render site to _docs/
-ship-docs --preview      # live preview with quarto
+ship-preview             # live preview with automatic re-staging on file edits
 ```
 
-Add extra pages as `.md` or `.qmd` files under `docs/`. Set numeric `order:` in YAML frontmatter to place pages ahead of alphabetically sorted pages.
+Add API and guide pages as `.md` or `.qmd` files under `docs/`. Embed symbol documentation anywhere using `{{< doc pkg.mod.sym >}}` shortcodes (or `{{< doc sym >}}` with `module: pkg.mod` in YAML frontmatter). Set numeric `order:` in frontmatter to control page order. In `[tool.nbdev]` projects, `ship-docs` and `ship-preview` delegate to `nbdev-docs` and `nbdev-preview`.
 
 ### `ship-pages`
 
@@ -103,6 +103,7 @@ Add `.github/workflows/docs.yml` (calling `AnswerDotAI/workflows/fastship-docs@m
 
 ```bash
 ship-pages
+ship-pages --runner macos-latest
 ```
 
 Run this after creating the GitHub repository and making its first push. The repository is inferred from the local `origin` remote, and authentication uses the same token lookup as `ship-gh`.
@@ -115,7 +116,7 @@ Generate repo-root `llms.txt` from `pkg/skill.py` via `pyskills.llms`:
 ship-llms
 ```
 
-When `.github/workflows/docs.yml` is present, `llms.txt` links directly to the published `.html.md` API pages (leaving a single root `llms.txt` with no `llms-*.txt` clutter). Projects with `[tool.nbdev]` are skipped because `nbdev-export` manages `nbs/llms.txt`. Hand-written `llms.txt` files without a generator marker are never overwritten.
+When `.github/workflows/docs.yml` is present, `llms.txt` links directly to the published `.html.md` pages under `docs/`. Projects with `[tool.nbdev]` are skipped because `nbdev-export` manages `nbs/llms.txt`. Hand-written `llms.txt` files without a generator marker are never overwritten.
 
 ### PyO3 / maturin projects
 
