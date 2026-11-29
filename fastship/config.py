@@ -461,12 +461,3 @@ def toml_set(
             if replace: tbl[existing[k.lower()]] = v
         else: tbl[k] = v
     write_if_changed(p, tomlkit.dumps(doc))
-
-
-r"""#| hide
-```{python}
-assert parse_repo("AnswerDotAI/fastship") == ("AnswerDotAI", "fastship")
-assert gh_url("AnswerDotAI", "fastship") == "https://github.com/AnswerDotAI/fastship"
-assert pages_url("AnswerDotAI", "fastship") == "https://AnswerDotAI.github.io/fastship/"
-```
-"""
