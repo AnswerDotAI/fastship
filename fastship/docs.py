@@ -340,10 +340,7 @@ def refresh_llms(
     return changed
 
 
-def docs_base_url(
-    root: Path, # Project root directory (used for git remote fallback)
-    data: dict, # Parsed `pyproject.toml` mapping
-) -> str: # Published docs base URL ending with `/`, or `""` when unresolved
+def docs_base_url(root: Path, data: dict) -> str:
     r"""Return the published docs base URL ending with `/`, or `""` when unknown.
 
     Reads `[project.urls].Documentation` first (case-insensitive). Otherwise extracts an `owner/repo` slug from `[project.urls]` (`Repository`, `Source`, `Homepage`) or the local git `origin` remote and returns `https://{owner}.github.io/{repo}/`.

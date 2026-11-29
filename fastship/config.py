@@ -98,14 +98,9 @@ class ShipConfig(PyprojectConfig):
     wheel_only: bool # Whether `[tool.fastship].wheel-only` skips sdist builds
 
     @property
-    def version(self) -> str:
-        "Current version read fresh from `[project].version`, or `__version__` in `init_file`."
-        return nested_idx(self.pyproject.read_toml(), "project", "version") or _read_version(self.init_file)
-
+    def version(self) -> str: return nested_idx(self.pyproject.read_toml(), "project", "version") or _read_version(self.init_file)
     @property
-    def gh_only(self) -> bool:
-        "Return `True` when this project has no Python package and releases on GitHub only."
-        return self.pkg is None
+    def gh_only(self) -> bool: return self.pkg is None
 
 
 @dataclass
@@ -114,9 +109,7 @@ class RustConfig(PyprojectConfig):
     manifest_path: Path # Path to the Cargo manifest holding the package or workspace version
 
     @property
-    def version(self) -> str:
-        "Current version read fresh from `[package]` or `[workspace.package]` in `manifest_path`."
-        return _cargo_version(self.manifest_path)
+    def version(self) -> str: return _cargo_version(self.manifest_path)
 
 
 @dataclass
@@ -129,7 +122,6 @@ class NpmConfig:
 
     @property
     def version(self) -> str:
-        "Current `version` string read fresh from `pkg_json`."
         v = self.pkg_json.read_json().get("version")
         if not v: raise ValueError(f"No version field found in {self.pkg_json}")
         return v
@@ -145,9 +137,7 @@ class CrateConfig:
     version_files: list[Path] = field(default_factory=list) # Optional extra synchronized version files
 
     @property
-    def version(self) -> str:
-        "Current version read fresh from `[package]` or `[workspace.package]` in `manifest_path`."
-        return _cargo_version(self.manifest_path)
+    def version(self) -> str: return _cargo_version(self.manifest_path)
 
 
 def _pyproject_settings(pyproj: Path, data: dict) -> dict:
@@ -157,9 +147,7 @@ def _pyproject_settings(pyproj: Path, data: dict) -> dict:
         changelog_file=root/ship.get("changelog_file", "CHANGELOG.md"), version_files=_version_files(root, ship))
 
 
-def get_config(
-    start: str | Path | None = None, # Directory to search upward from (defaults to current working directory)
-) -> ShipConfig: # Loaded Python or GitHub-only project configuration
+def get_config(start: str | Path | None = None) -> ShipConfig:
     """Load `ShipConfig` from the nearest `pyproject.toml`.
 
     Supports dynamic `__init__.py` versions, static `[project].version`, and GitHub-only projects with no package directory. Refuses uv workspace roots (`CliError`) and requires `[tool.fastship].release` to be `"tag"` when set.
@@ -177,9 +165,7 @@ def get_config(
     return ShipConfig(pkg=pkg, pkg_path=pkg_path, init_file=init_file, wheel_only=ship.get("wheel-only", False), **_pyproject_settings(pyproj, data))
 
 
-def get_rs_config(
-    start: str | Path | None = None, # Directory to search upward from (defaults to current working directory)
-) -> RustConfig: # Loaded maturin/PyO3 project configuration
+def get_rs_config(start: str | Path | None = None) -> RustConfig:
     """Load `RustConfig` for a maturin/PyO3 project.
 
     Reads the Cargo manifest path from `[tool.fastship.rs].manifest_path`, defaulting to `Cargo.toml` next to `pyproject.toml`. Requires `[project].dynamic` to include `"version"` with no static `[project].version`.
@@ -194,17 +180,13 @@ def get_rs_config(
     return RustConfig(manifest_path=manifest_path, **_pyproject_settings(pyproj, data))
 
 
-def get_npm_config(
-    start: str | Path | None = None, # Directory to search upward from (defaults to current working directory)
-) -> NpmConfig: # Loaded npm project configuration
+def get_npm_config(start: str | Path | None = None) -> NpmConfig:
     "Load `NpmConfig` from the nearest `package.json`."
     pkg_json = _req_marker("package.json", start)
     return NpmConfig(root=pkg_json.parent, pkg_json=pkg_json, name=pkg_json.read_json().get("name", ""), branch=branch())
 
 
-def get_crate_config(
-    start: str | Path | None = None, # Directory to search upward from (defaults to current working directory)
-) -> CrateConfig: # Loaded pure-Rust crate configuration
+def get_crate_config(start: str | Path | None = None) -> CrateConfig:
     "Load `CrateConfig` from the nearest `Cargo.toml`."
     manifest = _req_marker("Cargo.toml", start)
     name = nested_idx(manifest.read_toml(), "package", "name") or ""
@@ -276,10 +258,7 @@ def cargo_bump(
     return _bump(cfg.version, write, cfg.version_files, part, unbump)
 
 
-def version_copies(
-    old: str, # Exact current version string expected once per file
-    version_files: list[Path], # Synchronized files to validate and read
-) -> dict[Path, str]: # Mapping of each path to its full text
+def version_copies(old: str, version_files: list[Path]) -> dict[Path, str]:
     "Read synchronized `version_files` and raise `ValueError` unless `old` appears exactly once in each before any write."
     copies = {p: p.read_text(encoding="utf-8") for p in version_files}
     for p, text in copies.items():
@@ -287,10 +266,7 @@ def version_copies(
     return copies
 
 
-def write_npm_version(
-    pkg_json: Path, # Path to `package.json`
-    version: str, # New version string to write
-):
+def write_npm_version(pkg_json: Path, version: str):
     "Rewrite the top-level `version` field in `pkg_json`, preserving existing indentation."
     txt = pkg_json.read_text(encoding="utf-8")
     data = json.loads(txt)
@@ -302,9 +278,7 @@ def write_npm_version(
 
 "## Project detection"
 
-def find_project(
-    start: Path | None = None, # Starting directory (defaults to current working directory)
-) -> tuple[Literal["py", "npm", "crate"], Path]: # `(kind, marker_path)` for the nearest project marker
+def find_project(start: Path | None = None) -> tuple[Literal["py", "npm", "crate"], Path]:
     """Find the nearest project marker walking up from `start`.
 
     Checks `pyproject.toml` (`"py"`), `package.json` (`"npm"`), and `Cargo.toml` (`"crate"`). When multiple markers live in the same directory, priority follows that order.
@@ -315,10 +289,7 @@ def find_project(
     return _MARKER_TYPES[f], (d/f).resolve()
 
 
-def project_type(
-    root: Path, # Project root directory
-    data: dict, # Parsed `pyproject.toml` dictionary
-) -> Literal["rust", "zig", "python"]: # Detected project kind
+def project_type(root: Path, data: dict) -> Literal["rust", "zig", "python"]:
     """Classify a `pyproject.toml` project as `"rust"`, `"zig"`, or `"python"`.
 
     Returns `"rust"` when `Cargo.toml` exists in `root` or `is_maturin_project(data)` is true, `"zig"` when `[build-system].requires` includes `ziglang`, and `"python"` otherwise.
@@ -329,10 +300,7 @@ def project_type(
     return "python"
 
 
-def find_pkg_path(
-    root: Path, # Project root directory
-    data: dict, # Parsed `pyproject.toml` dictionary
-) -> Path: # Path to the Python package directory
+def find_pkg_path(root: Path, data: dict) -> Path:
     """Locate the Python package directory under `root`.
 
     Honors `[tool.fastship].package` before falling back to `fastcore.project.find_pkg_path` (`[project].name` and setuptools discovery).
@@ -340,10 +308,7 @@ def find_pkg_path(
     return _fc_find_pkg_path(root, data, pkg=ship_cfg(data).get("package"))
 
 
-def gh_only(
-    root: Path, # Project root directory
-    data: dict, # Parsed `pyproject.toml` dictionary
-) -> bool: # `True` when released on GitHub only (no PyPI build)
+def gh_only(root: Path, data: dict) -> bool:
     """Return `True` when a project defines a static `[project].version` and has no Python package to build.
 
     Projects with `[tool.fastship].package` set always return `False`.
@@ -354,42 +319,31 @@ def gh_only(
     return False
 
 
-def is_maturin_project(
-    data: dict, # Parsed `pyproject.toml` dictionary
-) -> bool: # `True` when `maturin` is configured as build backend, build requirement, or `[tool.maturin]`
+def is_maturin_project(data: dict) -> bool:
     "Return `True` when `pyproject.toml` `data` configures a maturin/PyO3 build."
     bs = data.get("build-system") or {}
     return "maturin" in (bs.get("build-backend") or "") or any("maturin" in r for r in bs.get("requires") or ()) or bool(nested_idx(data, "tool", "maturin"))
 
 
-def is_nbdev(
-    data: dict, # Parsed `pyproject.toml` dictionary
-) -> bool: # `True` when `[tool.nbdev]` is present
+def is_nbdev(data: dict) -> bool:
     "Return `True` when `pyproject.toml` `data` defines a `[tool.nbdev]` table."
     return "nbdev" in (data.get("tool") or {})
 
 
-def is_nbdev_py(
-    root: Path, # Project root directory
-    data: dict, # Parsed `pyproject.toml` dictionary
-) -> bool: # `True` for `nbdev` Python projects storing `__version__` in `__init__.py`
+def is_nbdev_py(root: Path, data: dict) -> bool:
     "Return `True` for `nbdev` Python projects without a static `[project].version`."
     return (nested_idx(data, "project", "version") is None and is_nbdev(data)
         and project_type(root, data) == "python" and not gh_only(root, data))
 
 
-def ship_cfg(
-    data: dict, # Parsed `pyproject.toml` dictionary
-) -> dict: # `[tool.fastship]` table, or `{}` when absent
+def ship_cfg(data: dict) -> dict:
     "Return the `[tool.fastship]` table from parsed `pyproject.toml` `data`."
     return nested_idx(data, "tool", "fastship") or {}
 
 
 "## Git and TOML helpers"
 
-def branch(
-    ship: dict = None, # `[tool.fastship]` table from `ship_cfg(data)`
-) -> str: # Release branch name
+def branch(ship: dict = None) -> str:
     """Resolve the target git branch.
 
     Checks `[tool.fastship].branch`, then `$FASTSHIP_BRANCH`, then the current git branch, falling back to `"main"`.
@@ -425,18 +379,12 @@ def git_cmd(
     except Exception: return default
 
 
-def gh_url(
-    org: str, # GitHub owner or organization
-    proj: str, # Repository name
-) -> str: # Repository URL without trailing slash
+def gh_url(org: str, proj: str) -> str:
     "Build the GitHub repository URL `https://github.com/{org}/{proj}`."
     return f"https://github.com/{org}/{proj}"
 
 
-def pages_url(
-    org: str, # GitHub owner or organization
-    proj: str, # Repository name
-) -> str: # GitHub Pages URL ending with `/`
+def pages_url(org: str, proj: str) -> str:
     "Build the GitHub Pages URL `https://{org}.github.io/{proj}/`."
     return f"https://{org}.github.io/{proj}/"
 
