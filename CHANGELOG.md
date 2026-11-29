@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.15
+
+### New Features
+
+- Auto-generate API pages, linkify symbols via DocLookup, maintain `_modidx`.py, and wire nbdev entry points ([#55](https://github.com/AnswerDotAI/fastship/issues/55))
+
+
 ## 0.1.14
 
 ### New Features
