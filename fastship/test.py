@@ -372,7 +372,10 @@ def _has_native_py_tests(p: Path, src: str, mod_nm: str | None, pkg: str | None)
     return any(_import_native_steps(n, ns, pkg_nm) for n in body if isinstance(n, ast.ImportFrom))
 
 
-def find_test_mods(path: str | Path | None = None, file_re: str = None) -> list[tuple[Path, str, str, Path]]:
+def find_test_mods(
+    path: str | Path | None = None, # Project directory or single `.py` file (defaults to nearest `pyproject.toml`)
+    file_re: str = None,            # Optional regex filter matched against repo-relative paths
+) -> list[tuple[Path, str, str, Path]]: # `(py_path, mod_nm, pkg_nm, root)` tuples in sorted path order
     "Find eligible literate-test `.py` modules under a `fastship` project (or a single specified `.py` file)."
     target = Path(path).expanduser().resolve() if path else None
     if target and target.is_file():

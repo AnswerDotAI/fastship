@@ -98,9 +98,13 @@ class ShipConfig(PyprojectConfig):
     wheel_only: bool # Whether `[tool.fastship].wheel-only` skips sdist builds
 
     @property
-    def version(self) -> str: return nested_idx(self.pyproject.read_toml(), "project", "version") or _read_version(self.init_file)
+    def version(self) -> str:
+        "Current version read fresh from `[project].version`, or `__version__` in `init_file`."
+        return nested_idx(self.pyproject.read_toml(), "project", "version") or _read_version(self.init_file)
     @property
-    def gh_only(self) -> bool: return self.pkg is None
+    def gh_only(self) -> bool:
+        "Return `True` when this project has no Python package and releases on GitHub only."
+        return self.pkg is None
 
 
 @dataclass
@@ -109,7 +113,9 @@ class RustConfig(PyprojectConfig):
     manifest_path: Path # Path to the Cargo manifest holding the package or workspace version
 
     @property
-    def version(self) -> str: return _cargo_version(self.manifest_path)
+    def version(self) -> str:
+        "Current version read fresh from `[package]` or `[workspace.package]` in `manifest_path`."
+        return _cargo_version(self.manifest_path)
 
 
 @dataclass
@@ -122,6 +128,7 @@ class NpmConfig:
 
     @property
     def version(self) -> str:
+        "Current `version` string read fresh from `pkg_json`."
         v = self.pkg_json.read_json().get("version")
         if not v: raise ValueError(f"No version field found in {self.pkg_json}")
         return v
@@ -137,7 +144,9 @@ class CrateConfig:
     version_files: list[Path] = field(default_factory=list) # Optional extra synchronized version files
 
     @property
-    def version(self) -> str: return _cargo_version(self.manifest_path)
+    def version(self) -> str:
+        "Current version read fresh from `[package]` or `[workspace.package]` in `manifest_path`."
+        return _cargo_version(self.manifest_path)
 
 
 def _pyproject_settings(pyproj: Path, data: dict) -> dict:
