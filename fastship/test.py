@@ -190,6 +190,9 @@ def run_py_mod(
     default_eval = fm_default_eval(fm)
     steps = py_steps(src)
     CaptureShell = _import_capture_shell()
+    if pkg and fn.name != "__init__.py" and pkg not in sys.modules:
+        try: importlib.import_module(pkg)
+        except Exception: pass
     prev_test, prev_mod = os.environ.get("IN_TEST"), sys.modules.get(mod_nm)
     os.environ["IN_TEST"] = "1"
     t0 = time.monotonic()

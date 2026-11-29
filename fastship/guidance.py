@@ -32,6 +32,7 @@ GitHub-only|`ship-new` + static version|static `[project].version`, no buildable
 ## Writing module and API docstrings
 
 - single source: usage, examples, invariants, and edge cases live in module, class, and function docstrings + docments, not standalone `.md` stubs    /`doc()` runs locally; `.md`-only prose is invisible to `doc()` and drifts
+- public surface first: before documenting, grep workspace callers; `_`-prefix single-use internal plumbing and drop from `__all__`; reusable helpers with an independent contract stay public (bottom `## Helpers` if minor)    /every public symbol costs `doc(mod)` context and page noise
 - completeness bar: concise, yet complete enough callers needn't read source; use raw docstrings (`r"..."`) when backslashes appear
 - module docstring: paragraph 1 = crisp 1-line summary (`doc(mod)`, `llms.txt`, Quarto `description:`); paragraphs 2+ = workflows, CLI/code examples, setup/auth, and one sentence stating module-wide exception conventions
 - order and sections: `__all__` sets public API boundary; AST source order sets reading order (top-to-bottom, never alphabetical); non-first top-level string literals render as Markdown sections in `doc(mod)` and `mod_page` (symbols nest one level below preceding headings); use sparingly (classes already create headers; avoid `# ---` banners); constants and submodules skipped; classes render `__init__` plus own public methods/properties at `level + 1`
