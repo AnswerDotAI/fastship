@@ -401,8 +401,13 @@ def parse_repo(
     repo: str = None, # Explicit `"OWNER/REPO"` slug, bare repo name, or `None`
     path: Path = None, # Directory to inspect git `remote.origin.url` in
 ) -> tuple[str | None, str | None]: # `(owner, repo_name)`, with `None` elements if unresolved
-    "Parse an `'OWNER/REPO'` string, falling back to the git `origin` remote in `path`."
-    if repo and "/" in repo: return repo.split("/", 1)
+    """Parse an `'OWNER/REPO'` string, falling back to the git `origin` remote in `path`.
+
+    ```{python}
+    parse_repo("AnswerDotAI/fastship")  # ('AnswerDotAI', 'fastship')
+    ```
+    """
+    if repo and "/" in repo: return tuple(repo.split("/", 1))
     try: g_owner, g_repo = repo_details(git_cmd("config --get remote.origin.url", path=path))
     except Exception: g_owner = g_repo = None
     return g_owner, repo or g_repo
@@ -456,3 +461,12 @@ def toml_set(
             if replace: tbl[existing[k.lower()]] = v
         else: tbl[k] = v
     write_if_changed(p, tomlkit.dumps(doc))
+
+
+r"""#| hide
+```{python}
+assert parse_repo("AnswerDotAI/fastship") == ("AnswerDotAI", "fastship")
+assert gh_url("AnswerDotAI", "fastship") == "https://github.com/AnswerDotAI/fastship"
+assert pages_url("AnswerDotAI", "fastship") == "https://AnswerDotAI.github.io/fastship/"
+```
+"""

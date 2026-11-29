@@ -11,6 +11,7 @@ Tiny, local-first release tools for modern Python projects.
 ```bash
 pip install 'fastship[all]'      # full CLI (release, docs, scaffolding)
 pip install 'fastship[docs]'     # docs generation only (ship-docs, ship-preview, ship-llms)
+pip install 'fastship[test]'     # literate module testing (ship-test + pytest plugin)
 pip install fastship             # minimal core (ship-bump)
 ```
 
@@ -96,6 +97,19 @@ ship-preview             # live preview with automatic re-staging on file edits
 ```
 
 Public `.py` modules become API pages under `docs/api/` in source definition order (filtered by `__all__`, skipping `skill.py`, `guidance.py`, `_*.py`, and modules covered under `docs/`). Place `# - order: 1` or `# - title: My Title` comments after a module docstring to control page order and title, and use top-level string literals for Markdown section headings and notes. Backticked symbols in `README.md`, `docs/`, and docstrings are automatically linkified across the current repo (relative links) and installed `nbdev` entry-point packages. Add optional guides as `.md` or `.qmd` files under `docs/`. Use `{{< doc pkg.mod.sym >}}` or `{{< doc pkg.mod >}}` shortcodes to embed API docs, or omit the module prefix when YAML frontmatter sets `module: pkg.mod`. In `[tool.nbdev]` projects, `ship-docs` and `ship-preview` delegate to `nbdev-docs` and `nbdev-preview`.
+
+### `ship-test`
+
+Run literate `.py` modules as tests by executing top-level AST statements interspersed with ```` ```{python} ```` blocks in module, class, function, method, and top-level section docstrings (and Rust `///` docstrings on explicitly re-exported PyO3 symbols) inside isolated `execnb` processes:
+
+```bash
+ship-test                # run all eligible modules in parallel
+ship-test --flags slow   # include #| slow blocks
+ship-test --do-all       # run all flagged blocks
+ship-test pkg/core.py    # run a single module
+```
+
+Plain ```` ```python ```` blocks stay non-executed examples. Start a top-level string with `#| hide` and wrap setup or inline assertions in ```` ```{python} ```` to hide them from `doc()` and Quarto docs while still running them. Blocks honor `#| eval: false`, `#| slow`, `#| notest`, and `#| hide`, and modules honor `# - skip_exec: true` and `# - eval: false`. Installing `fastship[test]` also registers a `pytest11` plugin so `pytest -q` runs eligible literate modules alongside `tests/`. In `[tool.nbdev]` projects, `ship-test` delegates to `nbdev-test`.
 
 ### `ship-pages`
 

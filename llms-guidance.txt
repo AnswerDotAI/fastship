@@ -3,7 +3,7 @@ How to structure, configure, version, and document `fastship` projects.
 ## `fastship` vs `nbdev`
 
 - `fastship`: plain `.py`, maturin/PyO3, pure Rust crate, Zig, npm, or GitHub-only projects; Markdown docs without Jupyter; flat layout (`mypkg/`, `tests/`, `docs/`, `pyproject.toml`), not `src/`
-- `nbdev`: notebook-first Python libraries where executable Jupyter lessons are source and tests (`nbs/`, `[tool.nbdev]`); `ship-bump`, `ship-docs`, `ship-preview`, and `ship-release` work on nbdev repos by delegating to `nbdev`
+- `nbdev`: notebook-first Python libraries where executable Jupyter lessons are source and tests (`nbs/`, `[tool.nbdev]`); `ship-bump`, `ship-docs`, `ship-preview`, `ship-test`, and `ship-release` work on nbdev repos by delegating to `nbdev`
 
 ## Project types and versioning
 
@@ -38,6 +38,14 @@ GitHub-only|`ship-new` + static version|static `[project].version`, no buildable
 - docments and types: trailing `# comment` docments on parameters, return values (`)->Path: # ...`), and dataclass fields (inherited via MRO); concise annotations including `Literal[...]` for fixed string options; skip `Args:`/`Returns:` sections and RST (`:param:`, `.. note::`)
 - bodies and examples: paragraph 1 = 1-line summary (`doc(mod)` overview row); blank line + plain Markdown body (fenced code blocks, small tables, backticked symbols; `doctest` `>>> ` for pure functions when useful); never hard-wrap prose (single `\n` only for code, lists, tables, headings, doctests); mention exceptions inline on a function only when non-obvious or function-specific (no boilerplate `Raises:` blocks); blank line before any `- ` list after a label (`Attributes:` then blank line) so Pandoc renders a list
 - PyO3 modules: wrapped `.py` follows normal rules; pure Rust extensions: re-export `.py` (e.g. `pkg/__init__.py`) with explicit `from ._native import ...`, restrained `##` section strings, and literal `__all__` auto-generates `docs/api/` with zero call overhead; params concise in Rust `///` (never hard-wrapped; no Python keywords like `class` as param names so `inspect.signature` works)
+
+## Literate module testing
+
+- executable blocks: ```` ```{python} ```` fences in module, class, function, method, and top-level section docstrings (plus compiled PyO3 Rust `///` docstrings on explicitly re-exported symbols) execute top-to-bottom interspersed with top-level code in `execnb.shell.CaptureShell`; plain ```` ```python ```` fences stay illustrative
+- order: top-level code runs in order; each `def`/`class` runs before its own and its members' docstring blocks; non-first top-level strings run in place; `body[0]` module docstring blocks defer until after all definitions
+- hidden setup and tests: top-level string starting with `#| hide` carrying ```` ```{python} ```` fences (hidden from `doc()` and `mod_page`, executed by `ship-test` and `pytest`)
+- directives: `#| eval: false`, `#| slow`, `#| notest`, `#| hide` inside ```` ```{python} ```` blocks; `# - skip_exec: true` / `# - eval: false` in module frontmatter (`[tool.fastship].tst-flags` defaults to `notest slow`; override via `--flags` / `--do-all`)
+- running: `ship-test` runs eligible modules in isolated processes (`[tool.nbdev]` delegates to `nbdev-test`); `fastship[test]` registers a `pytest11` plugin so bare `pytest -q` runs literate modules alongside `tests/` (including repos with `testpaths = ["tests"]`)
 
 ## Optional `docs/*.md` guides
 
