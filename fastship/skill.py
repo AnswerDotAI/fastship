@@ -6,7 +6,7 @@
 ### CLIs
 
 - `ship-bump`: bump `X.Y.Z` (`0` major, `1` minor, `2` patch) or `.postN` in `Cargo.toml`, `package.json`, static `[project].version`, or `pkg/__init__.py`, syncing `[tool.fastship].version-files`; exports nbdev notebooks on nbdev Python repos
-- `ship-docs`, `ship-preview`: stage `README.md` (`index.md`), `docs/` (expanding `{{< doc ... >}}` via `pyskills.docs.expand_docs`), and `llms.txt` into a Quarto site (HTML + `.html.md`, zero Jupyter); `ship-preview` watches files, clears cached package modules on `.py` edits, and re-stages; `[tool.nbdev]` delegates to `nbdev-docs`/`nbdev-preview`
+- `ship-docs`, `ship-preview`: stage `README.md` (`index.md`), auto-generated `docs/api/` pages from public `.py` modules, optional `docs/` guides (`{{< doc ... >}}`), and `llms.txt` into a Quarto site (HTML + `.html.md`, zero Jupyter); `ship-preview` live-reloads `.py` edits; `[tool.nbdev]` delegates to `nbdev-docs`/`nbdev-preview`
 - `ship-llms`, `ship-pages`: refresh repo-root `llms.txt` from `pkg/skill.py` (skipped on `[tool.nbdev]`); `ship-pages` adds `.github/workflows/docs.yml`, removes legacy Jekyll files, sets `[project.urls].Documentation`, enables GitHub Pages workflow builds
 - `ship-release`, `ship-pypi`, `ship-gh`, `ship-changelog`: Python/nbdev -> changelog, push, PyPI upload, GitHub release, bump; Rust/Zig/npm/crate/gh-only -> push `vX.Y.Z` tag for CI publish, then bump; `ship-release` refreshes `llms.txt` before tagging
 - `ship-new`, `ship-rs-new`, `ship-crate-new`, `ship-zig-new`: scaffold plain Python, maturin/PyO3 Cargo workspace, pure Rust crate, or Zig-backed Python project

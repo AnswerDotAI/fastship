@@ -1,8 +1,24 @@
-"Local-first release, changelog, Pages, and scaffolding helpers for `fastship` projects."
+"""Changelog generation, PyPI and GitHub releases, GitHub Pages setup, project scaffolding, and quick PRs.
 
+`ship_release` detects the project layout and runs the full release flow. For Python and `nbdev` projects it refreshes `llms.txt`, updates `CHANGELOG.md`, commits and pushes, builds and uploads to PyPI, creates the GitHub release, and bumps the version. For maturin/PyO3, Zig, npm, pure-Rust crate, or `[tool.fastship] release = "tag"` projects it pushes an annotated `vX.Y.Z` tag so CI builds and publishes artifacts, then bumps the version.
 
-__all__ = ["Release", "ship_pages", "ship_pypi", "ship_changelog", "ship_release_gh", "ship_release",
-    "ship_new", "ship_pr", "ship_rs_new", "ship_rs_init", "ship_rs_build", "ship_npm_init", "ship_zig_new", "ship_zig_build"]
+```bash
+ship-release
+ship-release --yes --no-editor
+```
+
+GitHub commands resolve authentication in order: `--token` / `token`, `$FASTSHIP_TOKEN`, a `./token` file (checked in the project root, then the current directory), and `$GITHUB_TOKEN`. Commands raise `CliError` for missing credentials, invalid repo or project state, or refusing to overwrite existing targets without `--force`, `ValueError` for invalid config or `version-files`, and `APIError` or `subprocess.CalledProcessError` when GitHub API or build commands fail.
+"""
+# - order: 1
+# - title: Releases and scaffolding
+
+__all__ = [
+    "ship_release", "ship_changelog", "ship_pypi", "ship_release_gh", "Release",
+    "ship_pages",
+    "ship_new", "ship_rs_new", "ship_crate_new", "ship_zig_new",
+    "ship_rs_init", "ship_npm_init", "ship_rs_build", "ship_zig_build",
+    "ship_pr",
+]
 
 import ast, os, re, shlex, sys, shutil, subprocess, importlib.resources
 import tomlkit, yaml
@@ -132,29 +148,59 @@ def _ensure_py_runtime_version(root:Path, data:dict):
     _warn(f"found literal __version__ in {init} but could not find a simple import from `{pkg}.{ext}`; left Python wrapper unchanged")
 
 
-# ---------------------------------------------------------------------------
-# GitHub release notes (changelog from issues) + release creation
-# ---------------------------------------------------------------------------
+"""## Releasing
 
-class Release(nbdev.release.Release):
-    "nbdev's `Release`, configured from `ShipConfig` instead of nbdev's settings, and releasing to the configured branch."
-    def __init__(self, owner=None, repo=None, token=None, cfg: ShipConfig | None = None, **groups):
-        self.cfg = cfg or get_config()
-        self.changefile = self.cfg.changelog_file
-        self.groups = groups or _load_release_yml(self.cfg.root) or ship_cfg(self.cfg.data).get("label_groups") or DEFAULT_LABEL_GROUPS
-        os.chdir(self.cfg.root)
-        self.gh = _gh_api(owner, repo, token, self.cfg.root)
-
-    async def release(self):
-        "Tag and create a release in GitHub for the current version, on `cfg.branch`."
-        notes = dict(generate_release_notes=True) if self.cfg.gh_only else dict(body=self.latest_notes())
-        await self.gh.create_release(self.cfg.version, branch=self.cfg.branch, **notes)
-        return self
+Run the full release workflow, individual changelog/PyPI/GitHub stages, or squash-merge a quick PR; subclass `Release` to customize changelog label groups."""
 
 
-# ---------------------------------------------------------------------------
-# CLI entrypoints
-# ---------------------------------------------------------------------------
+@call_parse
+async def ship_release(
+    token: str = None, # GitHub token (else `$FASTSHIP_TOKEN`, `./token`, or `$GITHUB_TOKEN`)
+    repo: str = None, # Override repo (`"OWNER/REPO"`)
+    repository: str = "pypi", # PyPI repository name in `~/.pypirc`
+    no_changelog: bool = False, # Skip changelog generation (Python and `nbdev` flows only)
+    no_editor: bool = False, # Skip opening `CHANGELOG.md` in `$EDITOR` (Python and `nbdev` flows only)
+    yes: bool = False, # Skip confirmation prompt (Python and `nbdev` flows; tag flows never prompt)
+    wheel_only: bool = False, # Build only a wheel without an sdist (Python and `nbdev` flows)
+    verbose: bool = False, # Pass `--verbose` to `twine upload`
+):
+    """Run the full release workflow for the detected project type, then bump and push the version.
+
+    - Plain Python and `nbdev`: refreshes `llms.txt`, updates `CHANGELOG.md`, builds and checks distributions, commits and pushes, creates the GitHub release, uploads to PyPI, and commits a `[skip ci]` version bump.
+    - Static `[project].version` with no package (`gh_only`): skips changelog, build, and PyPI; creates a GitHub release with auto-generated notes and bumps `pyproject.toml`.
+    - Rust/maturin, Zig, npm, pure-Rust crate, or `[tool.fastship] release = "tag"`: requires a clean git tree, validates `version-files`, refreshes `llms.txt` when applicable, pushes an annotated `v<version>` tag for CI publication, and commits a `[skip ci]` bump.
+
+    ```bash
+    ship-release
+    ship-release --no-changelog --no-editor --yes
+    ```
+    """
+    ftype, proj = find_project()
+    data = proj.read_toml() if ftype == "py" else {}
+    kind = project_type(proj.parent, data) if ftype == "py" else ftype
+    if ship_cfg(data).get("release") == "tag":
+        _ship_tag_release(kind)
+        return
+    if _nbdev_release():
+        _commit_llms(proj.parent, _refresh_llms(proj.parent, data))
+        await ship_release_gh(token=token, repo=repo, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
+        ship_pypi(repository=repository, wheel_only=wheel_only, verbose=verbose)
+        _bump_and_push(proj.parent)
+        return
+    if kind != "python":
+        _ship_tag_release(kind)
+        return
+    rel = Release(repo=repo, token=token)
+    await _prepare_release(rel, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
+    _stage_llms(rel.cfg.root, _refresh_llms(rel.cfg.root, rel.cfg.data))
+    if not rel.cfg.gh_only: _build_dist(rel.cfg, wheel_only=wheel_only)
+    _commit_release(rel.cfg.root)
+    version = rel.cfg.version
+    await rel.release()
+    print(f"GitHub release created: {version}")
+    if not rel.cfg.gh_only: _upload_dist(repository=repository, verbose=verbose)
+    _bump_and_push(rel.cfg.root)
+    print(f"Released {version}")
 
 
 def _nbdev_release():
@@ -200,44 +246,35 @@ def _upload_dist(repository:str = "pypi", quiet:bool = False, verbose:bool = Fal
 
 
 @call_parse
-def ship_pypi(
-    repository: str = "pypi",  # Repository in ~/.pypirc (e.g. "pypi" or "testpypi")
-    quiet: bool = False,  # Reduce output verbosity
-    wheel_only: bool = False,  # Build a wheel directly instead of building an sdist first
-    verbose: bool = False,  # Pass --verbose to twine upload
+async def ship_changelog(
+    token: str = None, # GitHub token (else `$FASTSHIP_TOKEN`, `./token`, or `$GITHUB_TOKEN`)
+    repo: str = None, # Override repo (`"OWNER/REPO"`)
 ):
-    "Build and upload the package to PyPI (uses `python -m build` + `twine upload`)."
+    """Create or update `CHANGELOG.md` from closed GitHub issues since the last GitHub release.
+
+    Delegates to `nbdev.release.changelog` for `nbdev` Python projects. Existing changelogs must include `<!-- do not remove -->` near the top; re-running replaces the pending section for the current version.
+    """
+    if (nbr := _nbdev_release()): return await nbr.changelog(repo=repo, token=token)
+    rel = Release(repo=repo, token=token)
+    await rel.changelog()
+    print(f"Updated {rel.changefile}")
+
+
+@call_parse
+def ship_pypi(
+    repository: str = "pypi", # Repository name in `~/.pypirc` (e.g. `"pypi"` or `"testpypi"`)
+    quiet: bool = False, # Reduce build and upload output verbosity
+    wheel_only: bool = False, # Build only a wheel without an sdist (also honored via `[tool.fastship].wheel-only`)
+    verbose: bool = False, # Pass `--verbose` to `twine upload`
+):
+    """Build distributions (`python -m build`), validate with `twine check`, and upload via `twine upload`.
+
+    Delegates to `nbdev.release.release_pypi` for `nbdev` Python projects. Does not bump the version.
+    """
     if (nbr := _nbdev_release()): return nbr.release_pypi(repository=repository, quiet=quiet, verbose=verbose)
     cfg = get_config()
     _build_dist(cfg, wheel_only=wheel_only, quiet=quiet)
     _upload_dist(repository=repository, quiet=quiet, verbose=verbose)
-
-
-@call_parse
-async def ship_pages(
-    token: str = None,  # GitHub token (FASTSHIP_TOKEN/GITHUB_TOKEN/token file used otherwise)
-    runner: str = "ubuntu-latest",  # GitHub Actions runner label (e.g. macos-latest)
-):
-    "Configure GitHub Pages Actions docs workflow (`.github/workflows/docs.yml`), remove legacy Jekyll files, and enable Pages."
-    root, data, pyproj = project_root()
-    skip_install = not data or nested_idx(data, "tool", "maturin", "bindings") == "bin" or gh_only(root, data)
-    rust = not skip_install and project_type(root, data) == "rust"
-    backend = nested_idx(data, "build-system", "build-backend") or ""
-    install = "" if skip_install else (_fastws_docs_install(nested_idx(data, "project", "name") or root.name) if rust and "fastws.build_backend" in backend else None)
-    wf = root/".github"/"workflows"/"docs.yml"
-    if not wf.exists() and not (root/".github"/"workflows"/"docs.yaml").exists(): wf.mk_write(_template_docs_workflow(rust=rust, install=install, runner=runner))
-    if (root/"_config.yml").exists(): (root/"_config.yml").unlink()
-    if (root/"_layouts").is_dir(): shutil.rmtree(root/"_layouts")
-    gh = _gh_api(token=token)
-    try: pages = await gh.repos.create_pages_site(build_type="workflow")
-    except APIError as e:
-        if e.status_code != 409: raise
-        await gh.repos.update_information_about_pages_site(build_type="workflow")
-        pages = await gh.repos.get_pages()
-    await gh.repos.update(homepage=pages.html_url)
-    if pyproj is not None: toml_set(pyproj, "project.urls", {"Documentation": pages.html_url.rstrip("/") + "/"}, replace=False)
-    print(f"GitHub Pages enabled: {pages.html_url}")
-    return pages.html_url
 
 
 def _refresh_llms(root: Path, data: dict) -> list[Path]:
@@ -256,26 +293,22 @@ def _commit_llms(root: Path, paths: list[Path], msg: str = "update llms"):
     if rels and g.diff("--cached", "--name-only", "--", *rels).strip(): g.commit("--only", "-m", msg, "--", *rels)
 
 @call_parse
-async def ship_changelog(
-    token: str = None,  # GitHub token (FASTSHIP_TOKEN/GITHUB_TOKEN/token file used otherwise)
-    repo: str = None,   # Override repo ("OWNER/REPO")
-):
-    "Create/update CHANGELOG.md from closed GitHub issues (without opening editor or releasing)."
-    if (nbr := _nbdev_release()): return await nbr.changelog(repo=repo, token=token)
-    rel = Release(repo=repo, token=token)
-    await rel.changelog()
-    print(f"Updated {rel.changefile}")
-
-
-@call_parse
 async def ship_release_gh(
-    token: str = None,  # GitHub token (FASTSHIP_TOKEN/GITHUB_TOKEN/token file used otherwise)
-    repo: str = None,   # Override repo ("OWNER/REPO")
-    no_changelog: bool = False,  # Skip changelog generation (assumes CHANGELOG.md is ready)
-    no_editor: bool = False,  # Skip opening CHANGELOG.md in an editor
-    yes: bool = False,  # Release without asking for confirmation
+    token: str = None, # GitHub token (else `$FASTSHIP_TOKEN`, `./token`, or `$GITHUB_TOKEN`)
+    repo: str = None, # Override repo (`"OWNER/REPO"`)
+    no_changelog: bool = False, # Skip changelog generation (assumes `CHANGELOG.md` is ready)
+    no_editor: bool = False, # Skip opening `CHANGELOG.md` in `$EDITOR` (defaults to `nano`)
+    yes: bool = False, # Release without prompting for confirmation
 ):
-    "Create/update CHANGELOG.md, optionally edit it, then commit/push and create a GitHub release."
+    """Update `CHANGELOG.md`, optionally edit it, commit and push tracked changes, and create a GitHub release.
+
+    Delegates to `nbdev.release.release_gh` for `nbdev` Python projects. Exits with code 1 if confirmation is declined.
+
+    ```bash
+    ship-gh
+    ship-gh --no-changelog --no-editor --yes
+    ```
+    """
     if (nbr := _nbdev_release()):
         return await nbr.release_gh(token=token, repo=repo, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
     rel = Release(repo=repo, token=token)
@@ -312,133 +345,110 @@ def _ship_tag_release(kind:str):
     return version
 
 
-@call_parse
-async def ship_release(
-    token: str = None,  # GitHub token (FASTSHIP_TOKEN/GITHUB_TOKEN/token file used otherwise)
-    repo: str = None,   # Override repo ("OWNER/REPO")
-    repository: str = "pypi",  # PyPI repository in ~/.pypirc
-    no_changelog: bool = False,  # Skip changelog generation (Python/nbdev flow only)
-    no_editor: bool = False,  # Skip opening CHANGELOG.md in an editor (Python/nbdev flow only)
-    yes: bool = False,  # Release without asking for confirmation (Python/nbdev flow; tag-push flows never ask)
-    wheel_only: bool = False,  # Build a wheel directly instead of building an sdist first
-    verbose: bool = False,  # Pass --verbose to twine upload
-):
-    "Release the project, bump the version, and push: changelog+PyPI for Python/nbdev; flag-free tag-push (CI publishes) for Rust/Zig/npm/crate projects. A static version with no package is released on GitHub only."
-    ftype, proj = find_project()
-    data = proj.read_toml() if ftype == "py" else {}
-    kind = project_type(proj.parent, data) if ftype == "py" else ftype
-    if ship_cfg(data).get("release") == "tag":
-        _ship_tag_release(kind)
-        return
-    if _nbdev_release():
-        _commit_llms(proj.parent, _refresh_llms(proj.parent, data))
-        await ship_release_gh(token=token, repo=repo, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
-        ship_pypi(repository=repository, wheel_only=wheel_only, verbose=verbose)
-        _bump_and_push(proj.parent)
-        return
-    if kind != "python":
-        _ship_tag_release(kind)
-        return
-    rel = Release(repo=repo, token=token)
-    await _prepare_release(rel, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
-    _stage_llms(rel.cfg.root, _refresh_llms(rel.cfg.root, rel.cfg.data))
-    if not rel.cfg.gh_only: _build_dist(rel.cfg, wheel_only=wheel_only)
-    _commit_release(rel.cfg.root)
-    version = rel.cfg.version
-    await rel.release()
-    print(f"GitHub release created: {version}")
-    if not rel.cfg.gh_only: _upload_dist(repository=repository, verbose=verbose)
-    _bump_and_push(rel.cfg.root)
-    print(f"Released {version}")
+class Release(nbdev.release.Release):
+    """`nbdev.release.Release` configured from `ShipConfig` instead of `nbdev` settings, releasing on `cfg.branch`.
+
+    Resolves changelog label groups in order: explicit `groups` keyword arguments, `.github/release.yml` (or `.yaml`), `[tool.fastship].label_groups`, and `DEFAULT_LABEL_GROUPS`. Changes working directory to `cfg.root` during initialization.
+
+    Attributes:
+
+    - `cfg`: Loaded `ShipConfig` instance.
+    - `changefile`: Path to `CHANGELOG.md` (from `cfg.changelog_file`).
+    - `groups`: Mapping of GitHub issue label to changelog section heading.
+    - `gh`: Authenticated `GhApi` client for the repository.
+    """
+    def __init__(
+        self,
+        owner: str = None, # GitHub owner or organization (inferred from `repo` or git `origin` when omitted)
+        repo: str = None, # Repository name or `"OWNER/REPO"` slug
+        token: str = None, # GitHub token (else `$FASTSHIP_TOKEN`, `./token`, or `$GITHUB_TOKEN`)
+        cfg: ShipConfig | None = None, # Explicit `ShipConfig` (loads via `get_config()` when omitted)
+        **groups, # Label-to-heading overrides, e.g. `bug="Bugs Squashed"`
+    ):
+        self.cfg = cfg or get_config()
+        self.changefile = self.cfg.changelog_file
+        self.groups = groups or _load_release_yml(self.cfg.root) or ship_cfg(self.cfg.data).get("label_groups") or DEFAULT_LABEL_GROUPS
+        os.chdir(self.cfg.root)
+        self.gh = _gh_api(owner, repo, token, self.cfg.root)
+
+    async def release(self) -> "Release": # This `Release` instance
+        """Tag and create a GitHub release for `cfg.version` on `cfg.branch`.
+
+        Uses GitHub's auto-generated release notes when `cfg.gh_only` is true, and the latest `CHANGELOG.md` entry otherwise.
+        """
+        notes = dict(generate_release_notes=True) if self.cfg.gh_only else dict(body=self.latest_notes())
+        await self.gh.create_release(self.cfg.version, branch=self.cfg.branch, **notes)
+        return self
 
 
 @call_parse
-def ship_rs_init(
-    branch: str = None,   # Branch for [tool.fastship] (defaults to existing/current)
-    force: bool = False,  # Replace existing [tool.fastship] keys
+async def ship_pr(
+    title: str, # PR title (also used as commit message for uncommitted changes and squash title)
+    branch: str = None, # Branch name to create (defaults to `pr/<slug-from-title>`)
+    label: str = "enhancement", # GitHub label added to the PR
+    body: str = "", # PR body text, path to an existing file containing it, or `"-"` to read stdin
+    token: str = None, # GitHub token (else `$FASTSHIP_TOKEN`, `./token`, or `$GITHUB_TOKEN`)
+    repo: str = None, # Override repo (`"OWNER/REPO"`)
+    path: str = ".", # Repository directory (defaults to current working directory)
 ):
-    "Configure an existing maturin/PyO3 project for fastship Rust commands."
-    pyproj = find_pyproject()
-    root, data = pyproj.parent, pyproj.read_toml()
-    if not is_maturin_project(data): raise CliError(f"{pyproj} does not look like a maturin project")
-    if not (root/"Cargo.toml").exists(): raise CliError(f"Missing {root/'Cargo.toml'}")
-    _ensure_project_dynamic_version(pyproj)
-    toml_set(pyproj, "project.optional-dependencies", dict(dev=_RS_DEV_DEPS), replace=False)
-    _ensure_rs_runtime_version(root, data)
-    _ensure_py_runtime_version(root, data)
-    toml_set(pyproj, "tool.fastship", dict(branch=branch or default_branch(ship_cfg(data))), replace=force)
-    print(f"Updated {pyproj}")
+    """Create a pull request from uncommitted or unpushed work, squash-merge it, and reset the default branch.
 
+    Run from the default branch with no unpulled commits on `origin`. Creates a branch, commits tracked changes, pushes, opens and labels the PR, and squash-merges it. Afterward it deletes both remote and local PR branches and resets the default branch to `origin/<default>`.
 
+    ```bash
+    ship-pr "Add new feature"
+    ship-pr "Fix bug" --label bug --body notes.md
+    ```
+    """
+    g = Git(path, raise_exc=True)
+    if not g.exists: raise CliError("Not a git repository")
 
-@call_parse
-def ship_npm_init(
-    branch: str = None,   # Branch for [tool.fastship] (defaults to existing/current)
-    force: bool = False,  # Overwrite an existing .github/workflows/ci.yml
-):
-    "Configure an existing Python+npm or npm-only project for tag-triggered OIDC releases via GitHub Actions."
-    ftype, marker = find_project()
-    root = marker.parent
-    pkg_json = root/"package.json"
-    if not pkg_json.exists(): raise CliError(f"Missing {pkg_json}")
-    pkg = pkg_json.read_json()
-    if not pkg.get("name") or not pkg.get("version"): raise CliError(f"{pkg_json} must define name and version")
-    wf = root/".github/workflows/ci.yml"
-    if wf.exists() and not force: raise CliError(f"{wf} already exists (use --force to overwrite)")
-    is_py = ftype == "py"
-    if is_py:
-        data = marker.read_toml()
-        kind = project_type(root, data)
-        if kind != "python": raise CliError(f"{marker} is a {kind} project; ship-npm-init supports Python+npm and npm-only projects")
-        cfg = get_config(root)
-        if cfg.gh_only: raise CliError(f"{marker} has no Python package to publish")
-        if pkg["version"] != cfg.version:
-            write_npm_version(pkg_json, cfg.version)
-            print(f"Synced {pkg_json} version: {pkg['version']} -> {cfg.version}")
-        ship = ship_cfg(data)
-        vf = list(ship.get("version-files") or [])
-        if "package.json" not in vf: vf.append("package.json")
-        toml_set(marker, "tool.fastship", {"branch": branch or default_branch(ship), "release": "tag", "version-files": vf}, replace=True)
-        print(f"Updated {marker}")
-    has_build = bool((pkg.get("scripts") or {}).get("build"))
-    has_deps = bool(pkg.get("dependencies") or pkg.get("devDependencies"))
-    wf.mk_write(_template_npm_workflow(py=is_py, has_build=has_build, has_deps=has_deps))
-    print(f"Wrote {wf}")
-    return wf
+    try: default = g.symbolic_ref('refs/remotes/origin/HEAD', short=True).strip().removeprefix('origin/')
+    except Exception: default = "main"
 
+    current = g.branch(show_current=True).strip()
+    if current != default: raise CliError(f"Must be on {default} branch (currently on {current})")
 
+    g.fetch('origin')
+    try: behind = bool(g.log(f'HEAD..origin/{default}', oneline=True).strip())
+    except Exception: behind = False
+    if behind: raise CliError(f"Local {default} is behind origin. Run: git pull")
 
-@call_parse
-def ship_rs_build(
-    profile: str = "release", # Cargo build profile
-    target: str = None,    # Optional Rust target triple
-    outdir: str = "dist",  # Wheel output directory
-    args: str = "",        # Extra arguments passed to maturin's build backend
-):
-    r"Build a wheel through the project's configured PEP 517 backend."
-    cfg = get_rs_config()
-    os.chdir(cfg.root)
-    options = ["--profile", profile] + (["--target", target] if target else []) + (shlex.split(args) if args else [])
-    subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", outdir, "-C", "maturin.build-args=" + " ".join(options)], check=True)
+    try: has_commits = bool(g.log(f'origin/{default}..HEAD', oneline=True).strip())
+    except Exception: has_commits = False
+    has_changes = bool(g.status(porcelain=True, untracked_files='no'))
+    if not has_commits and not has_changes: raise CliError("Nothing to PR: no unpushed commits and no uncommitted changes")
 
+    slug = re.sub(r'[^a-zA-Z0-9]+', '-', title.lower()).strip('-')[:50]
+    if len(slug) == 50: slug = slug.rsplit('-', 1)[0]
+    pr_branch = branch or f"pr/{slug}"
+    g.switch('-c', pr_branch)
 
-@call_parse
-def ship_zig_build(
-    quiet: bool = False,  # Reduce output verbosity
-):
-    "Build and check the current platform wheel for a fastship Zig project."
-    cfg = get_config()
-    if project_type(cfg.root, cfg.data) != "zig": raise CliError("Not a fastship Zig project")
-    _build_dist(cfg, wheel_only=True, quiet=quiet)
+    try:
+        if has_changes: g.commit('-am', title)
+        g.push('-u', 'origin', pr_branch)
 
+        gh = _gh_api(repo=repo, token=token, root=Path(path))
+        if body == '-': pr_body = sys.stdin.read().strip()
+        else: pr_body = Path(body).read_text().strip() if body and '\n' not in body and os.path.exists(body) else body
+        pr = await gh.pulls.create(title=title, head=pr_branch, base=default, body=pr_body)
+        print(f"Created PR #{pr.number}: {pr.html_url}")
 
+        await gh.issues.add_labels(pr.number, labels=[label])
 
+        await gh.pulls.merge(pr.number, merge_method="squash", commit_title=title)
+        print(f"Merged PR #{pr.number}")
 
+        try: await gh.git.delete_ref(f"heads/{pr_branch}")
+        except Exception: pass
 
+    finally: g.switch(default)
 
-# ---------------------------------------------------------------------------
-# Project scaffolding
-# ---------------------------------------------------------------------------
+    g.fetch('origin')
+    g.reset('--hard', f'origin/{default}')
+    g.branch('-D', pr_branch)
+    print(f"Done! {default} updated to include squashed commit.")
+
 
 _LICENSE = "Apache-2.0"
 _SETUPTOOLS_REQ = "setuptools>=77"
@@ -545,11 +555,13 @@ def _pyproject(
     license:str = None, # TOML value for `[project].license`, defaulting to the SPDX expression `_LICENSE`
     ship:dict = None, # `[tool.fastship]` keys besides `branch = "main"`
     extras:dict = None, # Additional `[project.optional-dependencies]` entries alongside `dev`
+    pkg:str = None, # Package import name for `[project.entry-points.nbdev]` (`pkg = "pkg._modidx:d"`)
 ) -> str:
     "Text of a scaffolded `pyproject.toml`."
     url = gh_url(gh_org, proj)
     tv = lambda v: tomlkit.item(list(v) if isinstance(v, tuple) else v).as_string()
     fastship = "\n".join(f"{k} = {tv(v)}" for k, v in {"branch": "main", **(ship or {})}.items())
+    ep = [f'[project.entry-points.nbdev]\n{pkg} = "{pkg}._modidx:d"'] if pkg else []
     return "\n\n".join([f'[build-system]\nrequires = {tv(requires)}\nbuild-backend = {tv(backend)}',
         f"""[project]
 name = {tv(proj)}
@@ -563,7 +575,7 @@ classifiers = {tv(classifiers)}
 dependencies = {tv(deps)}""",
         "[project.optional-dependencies]\n" + "\n".join(f"{k} = {tv(v)}" for k, v in ({**(extras or {}), "dev": dev}).items()),
         f'[project.urls]\nHomepage = {tv(url)}\nDocumentation = {tv(pages_url(gh_org, proj))}\nRepository = {tv(url)}\nIssues = {tv(f"{url}/issues")}',
-        f"[tool.fastship]\n{fastship}", *tool]) + "\n"
+        *ep, f"[tool.fastship]\n{fastship}", *tool]) + "\n"
 
 def _setuptools_tables(pkg:str) -> list[str]:
     "Return `[tool.setuptools]` tables that package only `pkg` and read the version from `pkg.__version__`."
@@ -667,7 +679,7 @@ _RS_HELLO = """pub fn hello(name: &str) -> String {
 """
 
 def _template_pyproject(proj_name:str, pkg_name:str, desc:str, gh_org:str)->str:
-    return _pyproject(proj_name, desc, gh_org, _PY_CLASSIFIERS, ["fastship[all]"], _setuptools_tables(pkg_name))
+    return _pyproject(proj_name, desc, gh_org, _PY_CLASSIFIERS, ["fastship[all]"], _setuptools_tables(pkg_name), pkg=pkg_name)
 
 def _template_readme(proj_name:str, pkg_name:str)->str:
     labels = ", ".join(f"`{o}`" for o in DEFAULT_LABEL_GROUPS)
@@ -702,7 +714,7 @@ def _template_rs_pyproject(proj_name:str, pkg_name:str, desc:str, gh_org:str)->s
     classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: Implementation :: CPython"]
     return _pyproject(proj_name, desc, gh_org, classifiers, ["fastship[all]", _MATURIN_REQ, f"{proj_name}[test]"],
         [maturin, uv, '[tool.pytest.ini_options]\ntestpaths = ["tests"]'], extras=dict(test=[_FASTWS_REQ, "pytest"]),
-        requires=[_MATURIN_REQ, _FASTWS_REQ], backend="fastws.build_backend", license='{text = "%s"}' % _LICENSE)
+        requires=[_MATURIN_REQ, _FASTWS_REQ], backend="fastws.build_backend", license='{text = "%s"}' % _LICENSE, pkg=pkg_name)
 
 def _template_cargo_toml(proj_name:str, pkg_name:str, desc:str, gh_org:str)->str:
     "The root `Cargo.toml`. Its own package is the pure Rust crate. Its `py` member is the Python extension."
@@ -880,7 +892,7 @@ def _template_zig_pyproject(proj_name:str, pkg_name:str, desc:str, gh_org:str)->
         _setuptools_tables(pkg_name) + [f'[tool.setuptools.package-data]\n{pkg_name} = ["_lib/*"]',
             '[tool.cibuildwheel]\nbuild = "cp311-*"\nskip = "*-musllinux_* *-win32"\ntest-requires = "pytest"\ntest-command = "pytest {project}/tests"',
             '[tool.cibuildwheel.macos]\nenvironment = { MACOSX_DEPLOYMENT_TARGET = "13.0" }'],
-        deps=["cffi"], requires=[_SETUPTOOLS_REQ, _ZIG_REQ], ship={"wheel-only": True})
+        deps=["cffi"], requires=[_SETUPTOOLS_REQ, _ZIG_REQ], ship={"wheel-only": True}, pkg=pkg_name)
 
 def _template_zig_setup()->str:
     return """import subprocess,sys
@@ -999,63 +1011,6 @@ def _template_zig_workflow()->str:
           path: wheelhouse/*.whl
 """, "build")
 
-@call_parse
-def ship_zig_new(
-    name: str,              # Project name (PyPI name), e.g. "my-project"
-    package: str = None,    # Python package import name (defaults from `name`)
-    description: str = "A Zig-backed Python package",  # Short project description
-    path: str = ".",        # Directory to create the project folder in
-    gh_org: str = _GH_ORG,  # GitHub organization for project.urls
-    force: bool = False,    # Overwrite if the folder already exists
-):
-    "Create a CFFI/Zig project with platform wheels and trusted tag publishing."
-    proj, pkg = _names(name, package)
-    test, build = "python build_lib.py && pytest -q", "ship-zig-build"
-    root = _scaffold(Path(path)/proj, {
-        "pyproject.toml": _template_zig_pyproject(proj, pkg, description, gh_org),
-        "setup.py": _template_zig_setup(),
-        "build_lib.py": _template_zig_build(pkg),
-        "src/lib.zig": _template_zig_lib(),
-        f"{pkg}/__init__.py": _template_zig_init(),
-        f"{pkg}/_libpath.py": _template_zig_libpath(pkg),
-        f"{pkg}/_ffi.py": _template_zig_ffi(),
-        "tests/test_basic.py": _template_zig_test(pkg),
-        "README.md": _template_zig_readme(proj, test, build),
-        "DEV.md": _template_zig_dev(test, build),
-        "MANIFEST.in": _template_manifest("include build_lib.py", "include setup.py", "recursive-include src *.zig", f"recursive-exclude {pkg}/_lib *"),
-        ".github/workflows/ci.yml": _template_zig_workflow(),
-        ".github/workflows/docs.yml": _template_docs_workflow()}, force)
-    return _created(root, _PIP_DEV, test)
-
-@call_parse
-def ship_rs_new(
-    name: str,              # Project name (PyPI/Cargo name), e.g. "my-project"
-    package: str = None,    # Python package import name, e.g. "my_project" (defaults from `name`)
-    description: str = "A PyO3 package",  # Short project description
-    path: str = ".",        # Directory to create the project folder in
-    gh_org: str = _GH_ORG,  # GitHub organization for project.urls
-    force: bool = False,    # Overwrite if the folder already exists
-):
-    "Create a maturin/PyO3 project wired for fastship Rust commands. Its root crate is pure Rust, and its Python extension is the `py/` crate."
-    proj, pkg = _names(name, package)
-    test, build = "cargo test --release && cargo develop && pytest -q", "ship-rs-build"
-    root = _scaffold(Path(path)/proj, {
-        "pyproject.toml": _template_rs_pyproject(proj, pkg, description, gh_org),
-        "Cargo.toml": _template_cargo_toml(proj, pkg, description, gh_org),
-        "src/lib.rs": _RS_HELLO,
-        "py/Cargo.toml": _template_py_cargo_toml(proj),
-        "py/build.rs": "fn main() { pyo3_build_config::add_extension_module_link_args(); }\n",
-        "py/src/lib.rs": _template_rs_lib(pkg),
-        f"python/{pkg}/__init__.py": _template_rs_init(),
-        "tests/test_basic.py": _template_rs_test(pkg),
-        "tests/hello.rs": _template_rs_rust_test(pkg),
-        "README.md": _template_rs_readme(proj, test, build),
-        "DEV.md": _template_rs_dev(test, build),
-        ".github/workflows/ci.yml": _template_rs_workflow(proj),
-        ".github/workflows/docs.yml": _template_docs_workflow(rust=True, install=_fastws_docs_install(proj))}, force)
-    return _created(root, _PIP_DEV, test)
-
-
 def _template_crate_lib()->str:
     return _RS_HELLO + """
 #[cfg(test)]
@@ -1087,35 +1042,29 @@ def _template_crate_workflow()->str:
           generate_release_notes: true
 """)
 
-@call_parse
-def ship_crate_new(
-    name: str,              # Crate name (crates.io name), e.g. "my-crate"
-    description: str = "A Rust crate",  # Short crate description
-    path: str = ".",        # Directory to create the project folder in
-    gh_org: str = _GH_ORG,  # GitHub organization for [package].repository
-    force: bool = False,    # Overwrite if the folder already exists
-):
-    "Create a pure-Rust crate wired for fastship tag releases and crates.io trusted publishing."
-    proj, _ = _names(name)
-    test = "cargo test"
-    root = _scaffold(Path(path)/proj, {
-        "Cargo.toml": _cargo_package(proj, description, gh_org) + "\n\n[dependencies]\n",
-        "src/lib.rs": _template_crate_lib(),
-        "README.md": _template_crate_readme(proj, description, test),
-        ".github/workflows/ci.yml": _template_crate_workflow()}, force)
-    return _created(root, test)
+"""## Project setup and scaffolding
+
+Create new repositories or wire existing ones for `fastship` releases and GitHub Pages docs."""
 
 
 @call_parse
 def ship_new(
-    name: str,              # Project name (PyPI name), e.g. "my-project"
-    package: str = None,    # Python package import name, e.g. "my_project" (defaults from `name`)
-    description: str = "A Python package",  # Short project description
-    path: str = ".",        # Directory to create the project folder in
-    gh_org: str = _GH_ORG,  # GitHub organization for project.urls
-    force: bool = False,    # Overwrite if the folder already exists
-):
-    "Create a modern setuptools project wired for fastship."
+    name: str, # Project name (PyPI name), e.g. `"my-project"`
+    package: str = None, # Python package import name, e.g. `"my_project"` (defaults from `name`)
+    description: str = "A Python package", # Short project description
+    path: str = ".", # Parent directory to create the project folder in
+    gh_org: str = _GH_ORG, # GitHub organization for `[project.urls]`
+    force: bool = False, # Overwrite files if the target folder already exists
+) -> Path: # Path to the created project directory
+    """Create a plain Python setuptools project wired for `fastship`.
+
+    Writes `pyproject.toml` (with dynamic `__version__`), `<pkg>/__init__.py`, `README.md`, `CHANGELOG.md`, `MANIFEST.in`, `LICENSE`, `.gitignore`, and `.github/workflows/docs.yml`. Author metadata is read from git's global `user.name` and `user.email`.
+
+    ```bash
+    ship-new my-project
+    cd my-project && pip install -e '.[dev]'
+    ```
+    """
     proj, pkg = _names(name, package)
     root = _scaffold(Path(path)/proj, {
         "pyproject.toml": _template_pyproject(proj, pkg, description, gh_org),
@@ -1127,66 +1076,227 @@ def ship_new(
     return _created(root, _PIP_DEV)
 
 
-# ---------------------------------------------------------------------------
-# Quick PR workflow
-# ---------------------------------------------------------------------------
+@call_parse
+def ship_rs_new(
+    name: str, # Project name (PyPI and Cargo name), e.g. `"my-project"`
+    package: str = None, # Python package import name, e.g. `"my_project"` (defaults from `name`)
+    description: str = "A PyO3 package", # Short project description
+    path: str = ".", # Parent directory to create the project folder in
+    gh_org: str = _GH_ORG, # GitHub organization for `[project.urls]`
+    force: bool = False, # Overwrite files if the target folder already exists
+) -> Path: # Path to the created project directory
+    """Create a maturin/PyO3 Cargo workspace wired for `fastship` Rust commands.
+
+    The root package (`Cargo.toml`, `src/lib.rs`) is a publishable pure-Rust crate, and `py/` holds the unpublished PyO3 extension built through `fastws.build_backend`. Both crates share `[workspace.package].version`.
+
+    ```bash
+    ship-rs-new my-project
+    cd my-project && pip install -e '.[dev]' && cargo develop && pytest -q
+    ```
+    """
+    proj, pkg = _names(name, package)
+    test, build = "cargo test --release && cargo develop && pytest -q", "ship-rs-build"
+    root = _scaffold(Path(path)/proj, {
+        "pyproject.toml": _template_rs_pyproject(proj, pkg, description, gh_org),
+        "Cargo.toml": _template_cargo_toml(proj, pkg, description, gh_org),
+        "src/lib.rs": _RS_HELLO,
+        "py/Cargo.toml": _template_py_cargo_toml(proj),
+        "py/build.rs": "fn main() { pyo3_build_config::add_extension_module_link_args(); }\n",
+        "py/src/lib.rs": _template_rs_lib(pkg),
+        f"python/{pkg}/__init__.py": _template_rs_init(),
+        "tests/test_basic.py": _template_rs_test(pkg),
+        "tests/hello.rs": _template_rs_rust_test(pkg),
+        "README.md": _template_rs_readme(proj, test, build),
+        "DEV.md": _template_rs_dev(test, build),
+        ".github/workflows/ci.yml": _template_rs_workflow(proj),
+        ".github/workflows/docs.yml": _template_docs_workflow(rust=True, install=_fastws_docs_install(proj))}, force)
+    return _created(root, _PIP_DEV, test)
+
 
 @call_parse
-async def ship_pr(
-    title: str,             # PR title (also used for commit message if needed)
-    branch: str = None,     # Branch name (auto-generated from title if not provided)
-    label: str = "enhancement",  # GitHub label for the PR
-    body: str = "",         # PR body text, path to a file containing it, or '-' to read from stdin
-    token: str = None,      # GitHub token (FASTSHIP_TOKEN/GITHUB_TOKEN/token file used otherwise)
-    repo: str = None,       # Override repo ("OWNER/REPO")
-    path: str = ".",        # Repo directory; the default is the current directory
+def ship_crate_new(
+    name: str, # Crate name (crates.io name), e.g. `"my-crate"`
+    description: str = "A Rust crate", # Short crate description
+    path: str = ".", # Parent directory to create the project folder in
+    gh_org: str = _GH_ORG, # GitHub organization for `[package].repository`
+    force: bool = False, # Overwrite files if the target folder already exists
+) -> Path: # Path to the created project directory
+    """Create a pure-Rust crate wired for `fastship` tag releases and crates.io trusted publishing.
+
+    Writes `Cargo.toml`, `src/lib.rs`, `README.md`, `LICENSE`, `.gitignore`, and `.github/workflows/ci.yml` (using `sccache` and trusted crates.io + GitHub release publishing on `v*` tags).
+
+    ```bash
+    ship-crate-new my-crate
+    cd my-crate && cargo test
+    ```
+    """
+    proj, _ = _names(name)
+    test = "cargo test"
+    root = _scaffold(Path(path)/proj, {
+        "Cargo.toml": _cargo_package(proj, description, gh_org) + "\n\n[dependencies]\n",
+        "src/lib.rs": _template_crate_lib(),
+        "README.md": _template_crate_readme(proj, description, test),
+        ".github/workflows/ci.yml": _template_crate_workflow()}, force)
+    return _created(root, test)
+
+
+@call_parse
+def ship_zig_new(
+    name: str, # Project name (PyPI name), e.g. `"my-project"`
+    package: str = None, # Python package import name (defaults from `name`)
+    description: str = "A Zig-backed Python package", # Short project description
+    path: str = ".", # Parent directory to create the project folder in
+    gh_org: str = _GH_ORG, # GitHub organization for `[project.urls]`
+    force: bool = False, # Overwrite files if the target folder already exists
+) -> Path: # Path to the created project directory
+    """Create a CFFI/Zig Python project with cross-platform wheels and trusted tag publishing.
+
+    Writes `pyproject.toml`, `setup.py`, `build_lib.py`, `src/lib.zig`, `<pkg>/` CFFI bindings, `tests/test_basic.py`, `README.md`, `DEV.md`, `MANIFEST.in`, `LICENSE`, `.gitignore`, and GitHub Actions workflows (`ci.yml`, `docs.yml`).
+
+    ```bash
+    ship-zig-new my-project
+    cd my-project && pip install -e '.[dev]' && python build_lib.py && pytest -q
+    ```
+    """
+    proj, pkg = _names(name, package)
+    test, build = "python build_lib.py && pytest -q", "ship-zig-build"
+    root = _scaffold(Path(path)/proj, {
+        "pyproject.toml": _template_zig_pyproject(proj, pkg, description, gh_org),
+        "setup.py": _template_zig_setup(),
+        "build_lib.py": _template_zig_build(pkg),
+        "src/lib.zig": _template_zig_lib(),
+        f"{pkg}/__init__.py": _template_zig_init(),
+        f"{pkg}/_libpath.py": _template_zig_libpath(pkg),
+        f"{pkg}/_ffi.py": _template_zig_ffi(),
+        "tests/test_basic.py": _template_zig_test(pkg),
+        "README.md": _template_zig_readme(proj, test, build),
+        "DEV.md": _template_zig_dev(test, build),
+        "MANIFEST.in": _template_manifest("include build_lib.py", "include setup.py", "recursive-include src *.zig", f"recursive-exclude {pkg}/_lib *"),
+        ".github/workflows/ci.yml": _template_zig_workflow(),
+        ".github/workflows/docs.yml": _template_docs_workflow()}, force)
+    return _created(root, _PIP_DEV, test)
+
+
+@call_parse
+def ship_rs_init(
+    branch: str = None, # Release branch for `[tool.fastship]` (defaults to existing or current branch)
+    force: bool = False, # Overwrite existing `[tool.fastship]` keys
 ):
-    "Create a PR from uncommitted/unpushed work, merge it, and clean up."
-    g = Git(path, raise_exc=True)
-    if not g.exists: raise CliError("Not a git repository")
+    """Configure an existing maturin/PyO3 project for `fastship` Rust commands.
 
-    try: default = g.symbolic_ref('refs/remotes/origin/HEAD', short=True).strip().removeprefix('origin/')
-    except Exception: default = "main"
+    Removes any static `[project].version`, adds `"version"` to `[project].dynamic`, adds `[project.optional-dependencies].dev` when absent, exposes `__version__` from `CARGO_PKG_VERSION` in the PyO3 module (and Python wrapper when present), and writes `[tool.fastship].branch`.
+    """
+    pyproj = find_pyproject()
+    root, data = pyproj.parent, pyproj.read_toml()
+    if not is_maturin_project(data): raise CliError(f"{pyproj} does not look like a maturin project")
+    if not (root/"Cargo.toml").exists(): raise CliError(f"Missing {root/'Cargo.toml'}")
+    _ensure_project_dynamic_version(pyproj)
+    toml_set(pyproj, "project.optional-dependencies", dict(dev=_RS_DEV_DEPS), replace=False)
+    _ensure_rs_runtime_version(root, data)
+    _ensure_py_runtime_version(root, data)
+    toml_set(pyproj, "tool.fastship", dict(branch=branch or default_branch(ship_cfg(data))), replace=force)
+    print(f"Updated {pyproj}")
 
-    current = g.branch(show_current=True).strip()
-    if current != default: raise CliError(f"Must be on {default} branch (currently on {current})")
 
-    g.fetch('origin')
-    try: behind = bool(g.log(f'HEAD..origin/{default}', oneline=True).strip())
-    except Exception: behind = False
-    if behind: raise CliError(f"Local {default} is behind origin. Run: git pull")
+@call_parse
+def ship_npm_init(
+    branch: str = None, # Release branch for `[tool.fastship]` (defaults to existing or current branch)
+    force: bool = False, # Overwrite an existing `.github/workflows/ci.yml`
+) -> Path: # Path to the generated `.github/workflows/ci.yml`
+    """Configure an existing Python+npm or npm-only project for tag-triggered OIDC releases via GitHub Actions.
 
-    try: has_commits = bool(g.log(f'origin/{default}..HEAD', oneline=True).strip())
-    except Exception: has_commits = False
-    has_changes = bool(g.status(porcelain=True, untracked_files='no'))
-    if not has_commits and not has_changes: raise CliError("Nothing to PR: no unpushed commits and no uncommitted changes")
+    Writes `.github/workflows/ci.yml` (running `npm run build` when defined and publishing on `v*` tags). For Python+npm projects, also syncs `package.json`'s version to Python's version, sets `[tool.fastship] release = "tag"`, and adds `"package.json"` to `version-files`.
+    """
+    ftype, marker = find_project()
+    root = marker.parent
+    pkg_json = root/"package.json"
+    if not pkg_json.exists(): raise CliError(f"Missing {pkg_json}")
+    pkg = pkg_json.read_json()
+    if not pkg.get("name") or not pkg.get("version"): raise CliError(f"{pkg_json} must define name and version")
+    wf = root/".github/workflows/ci.yml"
+    if wf.exists() and not force: raise CliError(f"{wf} already exists (use --force to overwrite)")
+    is_py = ftype == "py"
+    if is_py:
+        data = marker.read_toml()
+        kind = project_type(root, data)
+        if kind != "python": raise CliError(f"{marker} is a {kind} project; ship-npm-init supports Python+npm and npm-only projects")
+        cfg = get_config(root)
+        if cfg.gh_only: raise CliError(f"{marker} has no Python package to publish")
+        if pkg["version"] != cfg.version:
+            write_npm_version(pkg_json, cfg.version)
+            print(f"Synced {pkg_json} version: {pkg['version']} -> {cfg.version}")
+        ship = ship_cfg(data)
+        vf = list(ship.get("version-files") or [])
+        if "package.json" not in vf: vf.append("package.json")
+        toml_set(marker, "tool.fastship", {"branch": branch or default_branch(ship), "release": "tag", "version-files": vf}, replace=True)
+        print(f"Updated {marker}")
+    has_build = bool((pkg.get("scripts") or {}).get("build"))
+    has_deps = bool(pkg.get("dependencies") or pkg.get("devDependencies"))
+    wf.mk_write(_template_npm_workflow(py=is_py, has_build=has_build, has_deps=has_deps))
+    print(f"Wrote {wf}")
+    return wf
 
-    slug = re.sub(r'[^a-zA-Z0-9]+', '-', title.lower()).strip('-')[:50]
-    if len(slug) == 50: slug = slug.rsplit('-', 1)[0]
-    pr_branch = branch or f"pr/{slug}"
-    g.switch('-c', pr_branch)
 
-    try:
-        if has_changes: g.commit('-am', title)
-        g.push('-u', 'origin', pr_branch)
+@call_parse
+async def ship_pages(
+    token: str = None, # GitHub token (else `$FASTSHIP_TOKEN`, `./token`, or `$GITHUB_TOKEN`)
+    runner: str = "ubuntu-latest", # GitHub Actions runner label (e.g. `"macos-latest"`)
+) -> str: # Published GitHub Pages URL
+    """Configure GitHub Pages Actions docs deployment and enable Pages on the GitHub repository.
 
-        gh = _gh_api(repo=repo, token=token, root=Path(path))
-        if body == '-': pr_body = sys.stdin.read().strip()
-        else: pr_body = Path(body).read_text().strip() if body and '\n' not in body and os.path.exists(body) else body
-        pr = await gh.pulls.create(title=title, head=pr_branch, base=default, body=pr_body)
-        print(f"Created PR #{pr.number}: {pr.html_url}")
+    Creates `.github/workflows/docs.yml` when absent (adding Rust or `fastws` install steps for maturin projects) and removes legacy `_config.yml` and `_layouts/`. Enables GitHub Pages with `build_type="workflow"` (ignoring HTTP 409 if already enabled), sets the repository homepage, fills `[project.urls].Documentation` if unset, and adds `[project.entry-points.nbdev]` (`pkg = "pkg._modidx:d"`) for non-nbdev packages.
+    """
+    root, data, pyproj = project_root()
+    skip_install = not data or nested_idx(data, "tool", "maturin", "bindings") == "bin" or gh_only(root, data)
+    rust = not skip_install and project_type(root, data) == "rust"
+    backend = nested_idx(data, "build-system", "build-backend") or ""
+    install = "" if skip_install else (_fastws_docs_install(nested_idx(data, "project", "name") or root.name) if rust and "fastws.build_backend" in backend else None)
+    wf = root/".github"/"workflows"/"docs.yml"
+    if not wf.exists() and not (root/".github"/"workflows"/"docs.yaml").exists(): wf.mk_write(_template_docs_workflow(rust=rust, install=install, runner=runner))
+    if (root/"_config.yml").exists(): (root/"_config.yml").unlink()
+    if (root/"_layouts").is_dir(): shutil.rmtree(root/"_layouts")
+    gh = _gh_api(token=token)
+    try: pages = await gh.repos.create_pages_site(build_type="workflow")
+    except APIError as e:
+        if e.status_code != 409: raise
+        await gh.repos.update_information_about_pages_site(build_type="workflow")
+        pages = await gh.repos.get_pages()
+    await gh.repos.update(homepage=pages.html_url)
+    if pyproj is not None: toml_set(pyproj, "project.urls", {"Documentation": pages.html_url.rstrip("/") + "/"}, replace=False)
+    if pyproj is not None and not skip_install and not is_nbdev(data):
+        try: pkg = find_pkg_path(root, data).name
+        except FileNotFoundError: pkg = None
+        if pkg: toml_set(pyproj, "project.entry-points.nbdev", {pkg: f"{pkg}._modidx:d"}, replace=False)
+    print(f"GitHub Pages enabled: {pages.html_url}")
+    return pages.html_url
 
-        await gh.issues.add_labels(pr.number, labels=[label])
 
-        await gh.pulls.merge(pr.number, merge_method="squash", commit_title=title)
-        print(f"Merged PR #{pr.number}")
+"""## Local native builds
 
-        try: await gh.git.delete_ref(f"heads/{pr_branch}")
-        except Exception: pass
+Build native wheels locally for maturin/PyO3 and Zig projects."""
 
-    finally: g.switch(default)
+@call_parse
+def ship_rs_build(
+    profile: str = "release", # Cargo build profile (`"release"`, `"dist"`, `"dev"`, etc.)
+    target: str = None, # Optional Rust target triple
+    outdir: str = "dist", # Directory to write the built wheel into
+    args: str = "", # Extra CLI arguments forwarded to maturin's build backend
+):
+    """Build a maturin/PyO3 wheel through the project's configured PEP 517 backend (`python -m build --wheel`).
 
-    g.fetch('origin')
-    g.reset('--hard', f'origin/{default}')
-    g.branch('-D', pr_branch)
-    print(f"Done! {default} updated to include squashed commit.")
+    Passes `--profile` (and `--target` / `args` when given) via `-C maturin.build-args=...`, preserving `fastws.build_backend` native binary staging when configured.
+    """
+    cfg = get_rs_config()
+    os.chdir(cfg.root)
+    options = ["--profile", profile] + (["--target", target] if target else []) + (shlex.split(args) if args else [])
+    subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", outdir, "-C", "maturin.build-args=" + " ".join(options)], check=True)
+
+
+@call_parse
+def ship_zig_build(
+    quiet: bool = False, # Reduce build and `twine check` output verbosity
+):
+    "Build and `twine check` the current platform wheel for a `fastship` Zig project (`ziglang` in `[build-system].requires`)."
+    cfg = get_config()
+    if project_type(cfg.root, cfg.data) != "zig": raise CliError("Not a fastship Zig project")
+    _build_dist(cfg, wheel_only=True, quiet=quiet)

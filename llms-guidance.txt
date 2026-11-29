@@ -21,18 +21,28 @@ GitHub-only|`ship-new` + static version|static `[project].version`, no buildable
 
 ## Docs layout, sidebars, and `llms.txt`
 
-- site inputs: `README.md` -> `index.md`; guides and API pages in `docs/*.md` or `docs/*.qmd`
-- ordering and sections: numeric `order:` in YAML frontmatter sorts ahead of alphabetical; subfolders group into sidebar sections; `dir/index.md` sets section `title:` and `order:` (frontmatter-only creates no empty page; adding body prose creates a section landing page)
+- site inputs: `README.md` -> `index.md`; public `.py` modules auto-generate API pages under `docs/api/` via `pyskills.docs.mod_page` (skips `skill.py`, `guidance.py`, `_*.py`, and modules covered by a hand-written `docs/*.md`); optional `docs/*.md` / `docs/*.qmd` for cross-module guides
+- module frontmatter: `# - order: 1` and `# - title: My Title` comments immediately after a module docstring (`pyskills.docs.py_frontmatter`); paragraph 1 becomes YAML `description:` (and `llms.txt` summary), paragraphs 2+ become the page body
+- ordering and sections: numeric `order:` (`# - order:` or YAML frontmatter) sorts ahead of alphabetical; subfolders group into sidebar sections; `dir/index.md` sets section `title:` and `order:` (frontmatter-only creates no empty page; adding body prose creates a landing page); staged `docs/api/index.md` defaults to `title: API`
 - `[tool.docs]`: omit by default; add in `pyproject.toml` only for explicit section overrides, external links, or `exclude`
-- LLM docs: `pkg/skill.py` + optional docstring-only `pkg/guidance.py` (`doc(pyskills.createskill)`); `ship-llms` and `ship-release` write repo-root `llms.txt` (and `llms-*.txt` for docstring-only companions) and sync non-module doc links into `pkg/_modidx.py` (`docs = ...`)
+- symbol links: `ship-docs` and `ship-preview` auto-link backticked symbols across the current repo (relative links) and installed `nbdev` entry-point packages via `pyskills.docs.DocLookup`; `ship-llms` and `ship-release` maintain `pkg/_modidx.py` (`d = ...`), and `ship-*-new` / `ship-pages` add `[project.entry-points.nbdev]` (`pkg = "pkg._modidx:d"`) for inbound cross-repo links
+- LLM docs: `pkg/skill.py` + optional docstring-only `pkg/guidance.py` (`doc(pyskills.createskill)`); `ship-llms` and `ship-release` write repo-root `llms.txt` (linking `docs/` and `docs/api/*.html.md` when `.github/workflows/docs.yml` exists) and `llms-*.txt` companions, and sync `pkg/_modidx.py` (`docs = ...` and `d = ...`)
+- preview: `ship-preview` runs `quarto preview`, re-staging on `README.md`, `pyproject.toml`, `llms.txt`, `docs/`, and package `.py` edits (clears cached package modules so docstring/docment edits live-reload)
 
-## Writing curated `docs/*.md` pages
+## Writing module and API docstrings
 
-- frontmatter: `title:`, `description:`, optional `order:`, optional `module: pkg.mod` (resolves bare `{{< doc sym >}}` and `{{< doc Cls.meth >}}` against `module`, falling back to full dotted paths)
-- organization: group by concept or workflow (as nbdev notebooks), never alphabetical or full-module dumps; interleave concise prose (`doc(aai_pyskills.write_docs)`) and realistic examples with `{{< doc ... >}}` (default `level=3`, override with `level=2`)
-- snippet imports: omit obvious `from <documented_pkg> import ...` lines (documented API is implied); when examples need a non-obvious import (un-re-exported submodule or external helper used across sections), put one short import block near the top with a one-line note explaining why
-- scope: document public API users call; minor utilities go under `## Helpers` at the bottom, internal/unimportant symbols omitted
-- escaping: `expand_docs` skips fenced code blocks and inline code spans, so shortcode examples render verbatim
-- preview: `ship-preview` runs `quarto preview`, re-staging on `README.md`, `pyproject.toml`, `docs/`, and package `.py` edits (clears cached package modules so docstring/docment edits live-reload)
+- single source: usage, examples, invariants, and edge cases live in module, class, and function docstrings + docments, not standalone `.md` stubs    /`doc()` runs locally; `.md`-only prose is invisible to `doc()` and drifts
+- completeness bar: concise, yet complete enough callers needn't read source; use raw docstrings (`r"..."`) when backslashes appear
+- module docstring: paragraph 1 = crisp 1-line summary (`doc(mod)`, `llms.txt`, Quarto `description:`); paragraphs 2+ = workflows, CLI/code examples, setup/auth, and one sentence stating module-wide exception conventions
+- order and sections: `__all__` sets public API boundary; AST source order sets reading order (top-to-bottom, never alphabetical); non-first top-level string literals render as Markdown sections in `doc(mod)` and `mod_page` (symbols nest one level below preceding headings); use sparingly (classes already create headers; avoid `# ---` banners); constants and submodules skipped; classes render `__init__` plus own public methods/properties at `level + 1`
+- docments and types: trailing `# comment` docments on parameters, return values (`)->Path: # ...`), and dataclass fields (inherited via MRO); concise annotations including `Literal[...]` for fixed string options; skip `Args:`/`Returns:` sections and RST (`:param:`, `.. note::`)
+- bodies and examples: paragraph 1 = 1-line summary (`doc(mod)` overview row); blank line + plain Markdown body (fenced code blocks, small tables, backticked symbols; `doctest` `>>> ` for pure functions when useful); never hard-wrap prose (single `\n` only for code, lists, tables, headings, doctests); mention exceptions inline on a function only when non-obvious or function-specific (no boilerplate `Raises:` blocks); blank line before any `- ` list after a label (`Attributes:` then blank line) so Pandoc renders a list
+- PyO3 modules: wrapped `.py` follows normal rules; pure Rust extensions: re-export `.py` (e.g. `pkg/__init__.py`) with explicit `from ._native import ...`, restrained `##` section strings, and literal `__all__` auto-generates `docs/api/` with zero call overhead; params concise in Rust `///` (never hard-wrapped; no Python keywords like `class` as param names so `inspect.signature` works)
+
+## Optional `docs/*.md` guides
+
+- when: cross-module tutorials, workflows, or conceptual guides that don't map 1:1 to a single module
+- shortcodes: `{{< doc pkg.mod.sym >}}` (default `level=3`), `{{< doc pkg.mod >}}` (default `level=2`); frontmatter `module: pkg.mod` resolves bare names and skips auto-generating `docs/api/<mod>.md`; `expand_docs` skips fenced and inline code
+- prose: concise reference prose (`doc(aai_pyskills.write_docs)`); omit obvious `from <pkg> import ...` lines in examples
 
 <!-- Generated by pyskills-llms; edit fastship/skill.py, not this file -->

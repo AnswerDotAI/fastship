@@ -23,7 +23,7 @@ classifiers = [
 dependencies = ["fastcore>=2.3.3", "tomlkit>=0.13"]
 
 [project.optional-dependencies]
-docs = ["pyskills>=0.0.40"]
+docs = ["pyskills>=0.0.41"]
 release = [
   "fastship[docs]",
   "ghapi>=2.1.4",
@@ -63,6 +63,8 @@ ship-npm-init = "fastship.release:ship_npm_init"
 [project.entry-points.pyskills]
 fastship = "fastship.skill"
 
+[project.entry-points.nbdev]
+fastship = "fastship._modidx:d"
 [tool.setuptools.dynamic]
 version = { attr = "fastship.__version__" }
 

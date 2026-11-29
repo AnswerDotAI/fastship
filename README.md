@@ -88,18 +88,18 @@ wheel-only = true
 
 ### `ship-docs` and `ship-preview`
 
-Build or live-preview a pure-Markdown Quarto documentation site (HTML + `.html.md` + `llms.txt`, zero Jupyter) from `README.md`, optional `docs/*.md`, and `pkg/skill.py`:
+Build or live-preview a pure-Markdown Quarto documentation site (HTML, `.html.md`, and `llms.txt`, zero Jupyter) from `README.md`, public `.py` modules, optional `docs/*.md` guides, and `pkg/skill.py`:
 
 ```bash
 ship-docs                # render site to _docs/
 ship-preview             # live preview with automatic re-staging on file edits
 ```
 
-Add API and guide pages as `.md` or `.qmd` files under `docs/`. Embed symbol documentation anywhere using `{{< doc pkg.mod.sym >}}` shortcodes (or `{{< doc sym >}}` with `module: pkg.mod` in YAML frontmatter). Set numeric `order:` in frontmatter to control page order. In `[tool.nbdev]` projects, `ship-docs` and `ship-preview` delegate to `nbdev-docs` and `nbdev-preview`.
+Public `.py` modules become API pages under `docs/api/` in source definition order (filtered by `__all__`, skipping `skill.py`, `guidance.py`, `_*.py`, and modules covered under `docs/`). Place `# - order: 1` or `# - title: My Title` comments after a module docstring to control page order and title, and use top-level string literals for Markdown section headings and notes. Backticked symbols in `README.md`, `docs/`, and docstrings are automatically linkified across the current repo (relative links) and installed `nbdev` entry-point packages. Add optional guides as `.md` or `.qmd` files under `docs/`. Use `{{< doc pkg.mod.sym >}}` or `{{< doc pkg.mod >}}` shortcodes to embed API docs, or omit the module prefix when YAML frontmatter sets `module: pkg.mod`. In `[tool.nbdev]` projects, `ship-docs` and `ship-preview` delegate to `nbdev-docs` and `nbdev-preview`.
 
 ### `ship-pages`
 
-Add `.github/workflows/docs.yml` (calling `AnswerDotAI/workflows/fastship-docs@master`), remove legacy Jekyll files if present, set `[project.urls].Documentation`, enable GitHub Pages Actions (`build_type="workflow"`), and set the repository homepage to the Pages URL:
+Add `.github/workflows/docs.yml` (calling `AnswerDotAI/workflows/fastship-docs@master`), remove legacy Jekyll files if present, set `[project.urls].Documentation` and `[project.entry-points.nbdev]` (`pkg = "pkg._modidx:d"`), enable GitHub Pages Actions (`build_type="workflow"`), and set the repository homepage to the Pages URL:
 
 ```bash
 ship-pages
@@ -116,7 +116,7 @@ Generate repo-root `llms.txt` from `pkg/skill.py` via `pyskills.llms`:
 ship-llms
 ```
 
-When `.github/workflows/docs.yml` is present, `llms.txt` links directly to the published `.html.md` pages under `docs/`. Projects with `[tool.nbdev]` are skipped because `nbdev-export` manages `nbs/llms.txt`. Hand-written `llms.txt` files without a generator marker are never overwritten.
+When `.github/workflows/docs.yml` is present, `llms.txt` links directly to the published `.html.md` pages under `docs/` and `docs/api/`, and `pkg/_modidx.py` is updated with the public symbol index (`d = ...`) for cross-repo linkification. Projects with `[tool.nbdev]` are skipped because `nbdev-export` manages `nbs/llms.txt`. Hand-written `llms.txt` files without a generator marker are never overwritten.
 
 ### PyO3 / maturin projects
 
