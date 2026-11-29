@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.16
+
+### New Features
+
+- Add ship-test CLI, pytest11 plugin, and  extra for literate Python module testing ([#56](https://github.com/AnswerDotAI/fastship/issues/56))
+
+
 ## 0.1.15
 
 ### New Features
