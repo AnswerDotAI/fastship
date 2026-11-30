@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.17
+
+### Breaking Changes
+
+- Move docs, Pages setup, and literate tests to aai-octavo; fix tag-release [skip ci] ([#58](https://github.com/AnswerDotAI/fastship/pull/58)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.16
 
 ### New Features
