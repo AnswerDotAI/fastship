@@ -1,4 +1,4 @@
-"""Changelog generation, PyPI and GitHub releases, GitHub Pages setup, project scaffolding, and quick PRs.
+"""Changelog generation, PyPI and GitHub releases, project scaffolding, and quick PRs.
 
 `ship_release` detects the project layout and runs the full release flow. For Python and `nbdev` projects it refreshes `llms.txt`, updates `CHANGELOG.md`, commits and pushes, builds and uploads to PyPI, creates the GitHub release, and bumps the version. For maturin/PyO3, Zig, npm, pure-Rust crate, or `[tool.fastship] release = "tag"` projects it pushes an annotated `vX.Y.Z` tag so CI builds and publishes artifacts, then bumps the version.
 
@@ -14,7 +14,6 @@ GitHub commands resolve authentication in order: `--token` / `token`, `$FASTSHIP
 
 __all__ = [
     "ship_release", "ship_changelog", "ship_pypi", "ship_release_gh", "Release",
-    "ship_pages",
     "ship_new", "ship_rs_new", "ship_crate_new", "ship_zig_new",
     "ship_rs_init", "ship_npm_init", "ship_rs_build", "ship_zig_build",
     "ship_pr",
@@ -25,14 +24,15 @@ import tomlkit, yaml
 
 from fastcore.all import *  # Path, nested_idx, run, call_parse, CliError, ...
 from fastgit import Git
-from ghapi.core import GhApi, APIError
+from ghapi.core import GhApi
 import nbdev.config, nbdev.release
 
 from fastcore.project import *
 from fastcore.pyparse import parse_py
 from fastship.config import *
 from fastship.config import branch as default_branch
-from fastship.docs import refresh_llms
+from octavo.ghpages import docs_workflow, fastws_docs_install
+from octavo.llms import refresh_llms
 
 _NEW_VERSION = "0.1.0"
 _GH_ORG = "AnswerDotAI"
@@ -334,9 +334,10 @@ def _ship_tag_release(kind:str):
     g = Git(cfg.root, raise_exc=True)
     if g.status(porcelain=True, untracked_files="no").strip(): raise CliError("Uncommitted changes: commit or stash before releasing")
     if isinstance(cfg, PyprojectConfig) and (changed := _refresh_llms(cfg.root, cfg.data)):
-        msg = "update llms" if is_nbdev(cfg.data) else "update llms [skip ci]"
-        _commit_llms(cfg.root, changed, msg)
+        _commit_llms(cfg.root, changed)
     version, tag = cfg.version, f"v{cfg.version}"
+    if re.search(r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]|skip-checks:\s*true", g.log("-1", "--format=%B"), re.I):
+        g.commit("--allow-empty", "-m", f"release {tag}")
     g.tag("-a", tag, "-m", tag)
     g.push("origin", cfg.branch)
     g.push("origin", tag)
@@ -461,8 +462,7 @@ _ACTIONS = dict(checkout="actions/checkout@v7", setup_python="actions/setup-pyth
     rust="dtolnay/rust-toolchain@stable", maturin="AnswerDotAI/workflows/maturin-build@master", cibuildwheel="pypa/cibuildwheel@v4.2.0",
     upload="actions/upload-artifact@v7", download="actions/download-artifact@v8", gh_release="softprops/action-gh-release@v3",
     pypi="pypa/gh-action-pypi-publish@release/v1", crates_auth="rust-lang/crates-io-auth-action@v1",
-    setup_uv="AnswerDotAI/workflows/setup-uv@master", sccache="AnswerDotAI/workflows/sccache@master",
-    fastship_docs="AnswerDotAI/workflows/fastship-docs@master")
+    setup_uv="AnswerDotAI/workflows/setup-uv@master", sccache="AnswerDotAI/workflows/sccache@master")
 _WORKFLOW_VARS = dict(_ACTIONS, py_version=_PY_VERSION, node_version=_NODE_VERSION)
 
 def _slug(name:str, sep:str = "_", lower:bool = False) -> str:
@@ -483,32 +483,6 @@ def _authors_toml(proj_name:str)->str:
     if name and email: t["email"] = email
     return t.as_string()
 
-
-def _fastws_docs_install(proj:str) -> str:
-    return f"uv pip install --system --config-settings-package {proj}:metadata-only=1 -e . fastws-cli\ncargo develop"
-
-class _YamlDumper(yaml.SafeDumper): pass
-_YamlDumper.add_representer(str, lambda d, s: d.represent_scalar("tag:yaml.org,2002:str", s, style="|" if "\n" in s else None))
-_YamlDumper.add_representer(type(None), lambda d, _: d.represent_scalar("tag:yaml.org,2002:null", ""))
-
-def _template_docs_workflow(rust:bool = False, install:str = None, runner:str = "ubuntu-latest") -> str:
-    step = {"id": "docs", "uses": _ACTIONS["fastship_docs"]}
-    opts = {}
-    if rust: opts |= {"rust": "true", "r2-url": "${{ secrets.SCCACHE_R2 }}"}
-    if install is not None: opts["install"] = install
-    if opts: step["with"] = opts
-    wf = {
-        "name": "Docs",
-        "on": {"push": {"branches": ["main"]}, "workflow_dispatch": None},
-        "permissions": {"contents": "read", "pages": "write", "id-token": "write"},
-        "concurrency": {"group": "pages", "cancel-in-progress": False},
-        "jobs": {"deploy": {
-            "runs-on": runner,
-            "environment": {"name": "github-pages", "url": "${{ steps.docs.outputs.page_url }}"},
-            "steps": [step],
-        }},
-    }
-    return yaml.dump(wf, Dumper=_YamlDumper, sort_keys=False)
 
 def _read_asset(name:str)->str: return importlib.resources.files("fastship").joinpath(*Path(name).parts).read_text(encoding="utf-8")
 
@@ -1072,7 +1046,7 @@ def ship_new(
         "CHANGELOG.md": nbdev.release.CHANGELOG_TMPL,
         "MANIFEST.in": _template_manifest("include CHANGELOG.md"),
         f"{pkg}/__init__.py": f'__version__ = "{_NEW_VERSION}"\n',
-        ".github/workflows/docs.yml": _template_docs_workflow()}, force)
+        ".github/workflows/docs.yml": docs_workflow()}, force)
     return _created(root, _PIP_DEV)
 
 
@@ -1109,7 +1083,7 @@ def ship_rs_new(
         "README.md": _template_rs_readme(proj, test, build),
         "DEV.md": _template_rs_dev(test, build),
         ".github/workflows/ci.yml": _template_rs_workflow(proj),
-        ".github/workflows/docs.yml": _template_docs_workflow(rust=True, install=_fastws_docs_install(proj))}, force)
+        ".github/workflows/docs.yml": docs_workflow(rust=True, install=fastws_docs_install(proj))}, force)
     return _created(root, _PIP_DEV, test)
 
 
@@ -1173,7 +1147,7 @@ def ship_zig_new(
         "DEV.md": _template_zig_dev(test, build),
         "MANIFEST.in": _template_manifest("include build_lib.py", "include setup.py", "recursive-include src *.zig", f"recursive-exclude {pkg}/_lib *"),
         ".github/workflows/ci.yml": _template_zig_workflow(),
-        ".github/workflows/docs.yml": _template_docs_workflow()}, force)
+        ".github/workflows/docs.yml": docs_workflow()}, force)
     return _created(root, _PIP_DEV, test)
 
 
@@ -1235,40 +1209,6 @@ def ship_npm_init(
     wf.mk_write(_template_npm_workflow(py=is_py, has_build=has_build, has_deps=has_deps))
     print(f"Wrote {wf}")
     return wf
-
-
-@call_parse
-async def ship_pages(
-    token: str = None, # GitHub token (else `$FASTSHIP_TOKEN`, `./token`, or `$GITHUB_TOKEN`)
-    runner: str = "ubuntu-latest", # GitHub Actions runner label (e.g. `"macos-latest"`)
-) -> str: # Published GitHub Pages URL
-    """Configure GitHub Pages Actions docs deployment and enable Pages on the GitHub repository.
-
-    Creates `.github/workflows/docs.yml` when absent (adding Rust or `fastws` install steps for maturin projects) and removes legacy `_config.yml` and `_layouts/`. Enables GitHub Pages with `build_type="workflow"` (ignoring HTTP 409 if already enabled), sets the repository homepage, fills `[project.urls].Documentation` if unset, and adds `[project.entry-points.nbdev]` (`pkg = "pkg._modidx:d"`) for non-nbdev packages.
-    """
-    root, data, pyproj = project_root()
-    skip_install = not data or nested_idx(data, "tool", "maturin", "bindings") == "bin" or gh_only(root, data)
-    rust = not skip_install and project_type(root, data) == "rust"
-    backend = nested_idx(data, "build-system", "build-backend") or ""
-    install = "" if skip_install else (_fastws_docs_install(nested_idx(data, "project", "name") or root.name) if rust and "fastws.build_backend" in backend else None)
-    wf = root/".github"/"workflows"/"docs.yml"
-    if not wf.exists() and not (root/".github"/"workflows"/"docs.yaml").exists(): wf.mk_write(_template_docs_workflow(rust=rust, install=install, runner=runner))
-    if (root/"_config.yml").exists(): (root/"_config.yml").unlink()
-    if (root/"_layouts").is_dir(): shutil.rmtree(root/"_layouts")
-    gh = _gh_api(token=token)
-    try: pages = await gh.repos.create_pages_site(build_type="workflow")
-    except APIError as e:
-        if e.status_code != 409: raise
-        await gh.repos.update_information_about_pages_site(build_type="workflow")
-        pages = await gh.repos.get_pages()
-    await gh.repos.update(homepage=pages.html_url)
-    if pyproj is not None: toml_set(pyproj, "project.urls", {"Documentation": pages.html_url.rstrip("/") + "/"}, replace=False)
-    if pyproj is not None and not skip_install and not is_nbdev(data):
-        try: pkg = find_pkg_path(root, data).name
-        except FileNotFoundError: pkg = None
-        if pkg: toml_set(pyproj, "project.entry-points.nbdev", {pkg: f"{pkg}._modidx:d"}, replace=False)
-    print(f"GitHub Pages enabled: {pages.html_url}")
-    return pages.html_url
 
 
 """## Local native builds
