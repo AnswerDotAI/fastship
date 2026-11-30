@@ -23,10 +23,8 @@ classifiers = [
 dependencies = ["fastcore>=2.3.3", "tomlkit>=0.13"]
 
 [project.optional-dependencies]
-docs = ["pyskills>=0.0.44"]
-test = ["execnb>=0.3.3", "pyskills>=0.0.44"]
 release = [
-  "fastship[docs]",
+  "aai-octavo>=0.0.5",
   "ghapi>=2.1.4",
   "fastgit>=0.0.7",
   "build>=1.0.0",
@@ -34,8 +32,8 @@ release = [
   "nbdev>=3.3.30",
   "pyyaml>=6.0",
 ]
-all = ["fastship[release]", "fastship[test]"]
-dev = ["fastship[all]", "pytest"]
+all = ["fastship[release]"]
+dev = ["fastship[release]", "pytest"]
 
 [project.urls]
 Source = "https://github.com/answerdotai/fastship"
@@ -44,11 +42,6 @@ Documentation = "https://answerdotai.github.io/fastship/"
 [project.scripts]
 ship-bump = "fastship.config:ship_bump"
 ship-pypi = "fastship.release:ship_pypi"
-ship-pages = "fastship.release:ship_pages"
-ship-docs = "fastship.docs:ship_docs"
-ship-preview = "fastship.docs:ship_preview"
-ship-llms = "fastship.docs:ship_llms"
-ship-test = "fastship.test:ship_test"
 ship-changelog = "fastship.release:ship_changelog"
 ship-gh = "fastship.release:ship_release_gh"
 ship-release = "fastship.release:ship_release"
@@ -67,9 +60,6 @@ fastship = "fastship.skill"
 
 [project.entry-points.nbdev]
 fastship = "fastship._modidx:d"
-
-[project.entry-points.pytest11]
-fastship = "fastship._pytest_plugin"
 
 [tool.setuptools.dynamic]
 version = { attr = "fastship.__version__" }

@@ -9,9 +9,7 @@ Tiny, local-first release tools for modern Python projects.
 ## Install
 
 ```bash
-pip install 'fastship[all]'      # full CLI (release, docs, scaffolding)
-pip install 'fastship[docs]'     # docs generation only (ship-docs, ship-preview, ship-llms)
-pip install 'fastship[test]'     # literate module testing (ship-test + pytest plugin)
+pip install 'fastship[release]'  # full CLI (release, scaffolding, PRs)
 pip install fastship             # minimal core (ship-bump)
 ```
 
@@ -86,51 +84,6 @@ For a permanently wheel-only project:
 [tool.fastship]
 wheel-only = true
 ```
-
-### `ship-docs` and `ship-preview`
-
-Build or live-preview a pure-Markdown Quarto documentation site (HTML, `.html.md`, and `llms.txt`, zero Jupyter) from `README.md`, public `.py` modules, optional `docs/*.md` guides, and `pkg/skill.py`:
-
-```bash
-ship-docs                # render site to _docs/
-ship-preview             # live preview with automatic re-staging on file edits
-```
-
-Public `.py` modules become API pages under `docs/api/` in source definition order (filtered by `__all__`, skipping `skill.py`, `guidance.py`, `_*.py`, and modules covered under `docs/`). Place `# - order: 1` or `# - title: My Title` comments after a module docstring to control page order and title, and use top-level string literals for Markdown section headings and notes. Backticked symbols in `README.md`, `docs/`, and docstrings are automatically linkified across the current repo (relative links) and installed `nbdev` entry-point packages. Add optional guides as `.md` or `.qmd` files under `docs/`. Use `{{< doc pkg.mod.sym >}}` or `{{< doc pkg.mod >}}` shortcodes to embed API docs, or omit the module prefix when YAML frontmatter sets `module: pkg.mod`. In `[tool.nbdev]` projects, `ship-docs` and `ship-preview` delegate to `nbdev-docs` and `nbdev-preview`.
-
-### `ship-test`
-
-Run literate `.py` modules as tests by executing top-level AST statements interspersed with ```` ```{python} ```` blocks in module, class, function, method, and top-level section docstrings (and Rust `///` docstrings on explicitly re-exported PyO3 symbols) inside isolated `execnb` processes:
-
-```bash
-ship-test                # run all eligible modules in parallel
-ship-test --flags slow   # include #| slow blocks
-ship-test --do-all       # run all flagged blocks
-ship-test pkg/core.py    # run a single module
-```
-
-Plain ```` ```python ```` blocks stay non-executed examples. Start a top-level string with `#| hide` and wrap setup or inline assertions in ```` ```{python} ```` to hide them from `doc()` and Quarto docs while still running them. Blocks honor `#| eval: false`, `#| slow`, `#| notest`, and `#| hide`, and modules honor `# - skip_exec: true` and `# - eval: false`. Installing `fastship[test]` also registers a `pytest11` plugin so `pytest -q` runs eligible literate modules alongside `tests/`. In `[tool.nbdev]` projects, `ship-test` delegates to `nbdev-test`.
-
-### `ship-pages`
-
-Add `.github/workflows/docs.yml` (calling `AnswerDotAI/workflows/fastship-docs@master`), remove legacy Jekyll files if present, set `[project.urls].Documentation` and `[project.entry-points.nbdev]` (`pkg = "pkg._modidx:d"`), enable GitHub Pages Actions (`build_type="workflow"`), and set the repository homepage to the Pages URL:
-
-```bash
-ship-pages
-ship-pages --runner macos-latest
-```
-
-Run this after creating the GitHub repository and making its first push. The repository is inferred from the local `origin` remote, and authentication uses the same token lookup as `ship-gh`.
-
-### `ship-llms`
-
-Generate repo-root `llms.txt` from `pkg/skill.py` via `pyskills.llms`:
-
-```bash
-ship-llms
-```
-
-When `.github/workflows/docs.yml` is present, `llms.txt` links directly to the published `.html.md` pages under `docs/` and `docs/api/`, and `pkg/_modidx.py` is updated with the public symbol index (`d = ...`) for cross-repo linkification. Projects with `[tool.nbdev]` are skipped because `nbdev-export` manages `nbs/llms.txt`. Hand-written `llms.txt` files without a generator marker are never overwritten.
 
 ### PyO3 / maturin projects
 
@@ -285,7 +238,7 @@ ship-release        # generate changelog, release, bump version, push
 - Plain Python projects build and check the distribution before creating the GitHub release, upload it to PyPI, then bump.
 - A project with a static `[project].version` and no package to build is released on GitHub only. There is no build, PyPI upload or changelog. GitHub writes the release notes, and the bump updates `pyproject.toml`. A uv workspace root is refused, since it is not a project.
 - Maturin and fastship Zig projects push one annotated version tag for their trusted-publishing workflow, then bump - no changelog step, no prompts, no token needed.
-- When `pkg/skill.py` exists, `ship-release` refreshes `llms.txt` (and `llms-*.txt` companions) before building, releasing, or tagging: `nbs/llms.txt` for nbdev repos (committed as `"update llms"`), and repo-root `llms.txt` for non-nbdev repos (committed as `"update llms [skip ci]"` on tag releases).
+- When `pkg/skill.py` exists, `ship-release` refreshes `llms.txt` (and `llms-*.txt` companions) before building, releasing, or tagging: `nbs/llms.txt` for nbdev repos and repo-root `llms.txt` for non-nbdev repos, committed as `"update llms"`.
 - npm projects (a `package.json` with no `pyproject.toml` anywhere nearer) refuse a dirty tree, push one annotated version tag for their trusted-publishing workflow, then bump `package.json`. Maturin and Zig releases refuse a dirty tree the same way.
 
 Every flow ends with a bump commit whose message contains `[skip ci]`, so pushing it starts no `push`-triggered GitHub Actions workflows, such as CI or docs deployment.
