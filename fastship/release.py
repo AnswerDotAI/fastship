@@ -19,7 +19,7 @@ __all__ = [
     "ship_pr",
 ]
 
-import ast, os, re, shlex, sys, shutil, subprocess, importlib.resources
+import ast, json, os, re, shlex, sys, shutil, subprocess, importlib.resources
 import tomlkit, yaml
 
 from fastcore.all import *  # Path, nested_idx, run, call_parse, CliError, ...
@@ -619,9 +619,9 @@ def _crates_publish(pkg:str = None) -> str:
 def _template_npm_workflow(py:bool = True, has_build:bool = False, has_deps:bool = False) -> str:
     "Tag-triggered OIDC release workflow for npm (and optionally PyPI) publishing."
     steps = ["      - uses: %(checkout)s"]
-    if py: steps.append("      - uses: %(setup_python)s\n        with:\n          python-version: '%(py_version)s'")
+    if py: steps.append("      - uses: %(setup_uv)s\n        with:\n          python-version: '%(py_version)s'")
     steps.append("      - uses: %(setup_node)s\n        with:\n          node-version: '%(node_version)s'\n          registry-url: https://registry.npmjs.org")
-    if py: steps.append("      - run: pip install -e '.[dev]' build" if has_build else "      - run: pip install build")
+    if py: steps.append("      - run: uv pip install --system -e '.[dev]' build" if has_build else "      - run: uv pip install --system build")
     if has_build and has_deps: steps.append("      - run: npm install")
     if has_build: steps.append("      - run: npm run build")
     if py: steps.append("      - run: python -m build")
@@ -651,6 +651,8 @@ _RS_HELLO = """pub fn hello(name: &str) -> String {
     format!("Hello, {name}!")
 }
 """
+
+def _template_init_hdr(desc:str)->str: return f"{json.dumps(desc)}\n# - title: Top-level API\n\n"
 
 def _template_pyproject(proj_name:str, pkg_name:str, desc:str, gh_org:str)->str:
     return _pyproject(proj_name, desc, gh_org, _PY_CLASSIFIERS, ["fastship[all]"], _setuptools_tables(pkg_name), pkg=pkg_name)
@@ -773,8 +775,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {{
 }}
 """
 
-def _template_rs_init()->str:
-    return """from ._core import __version__, hello
+def _template_rs_init(desc:str)->str:
+    return _template_init_hdr(desc) + """from ._core import __version__, hello
 
 __all__ = ["__version__", "hello"]
 """
@@ -816,7 +818,6 @@ def _template_rs_workflow(proj_name:str)->str:
         with:
           r2-url: ${{ secrets.SCCACHE_R2 }}
       - uses: %(setup_uv)s
-      - uses: %(setup_python)s
         with:
           python-version: '%(py_version)s'
       - run: cargo test --release
@@ -931,8 +932,8 @@ lib = ffi.dlopen(str(LIB_PATH))
 def add(a, b): return lib.add(a, b)
 """
 
-def _template_zig_init()->str:
-    return f"""__version__ = "{_NEW_VERSION}"
+def _template_zig_init(desc:str)->str:
+    return _template_init_hdr(desc) + f"""__version__ = "{_NEW_VERSION}"
 
 from ._ffi import add
 
@@ -1045,7 +1046,7 @@ def ship_new(
         "README.md": _template_readme(proj, pkg),
         "CHANGELOG.md": nbdev.release.CHANGELOG_TMPL,
         "MANIFEST.in": _template_manifest("include CHANGELOG.md"),
-        f"{pkg}/__init__.py": f'__version__ = "{_NEW_VERSION}"\n',
+        f"{pkg}/__init__.py": _template_init_hdr(description) + f'__version__ = "{_NEW_VERSION}"\n',
         ".github/workflows/docs.yml": docs_workflow()}, force)
     return _created(root, _PIP_DEV)
 
@@ -1077,7 +1078,7 @@ def ship_rs_new(
         "py/Cargo.toml": _template_py_cargo_toml(proj),
         "py/build.rs": "fn main() { pyo3_build_config::add_extension_module_link_args(); }\n",
         "py/src/lib.rs": _template_rs_lib(pkg),
-        f"python/{pkg}/__init__.py": _template_rs_init(),
+        f"python/{pkg}/__init__.py": _template_rs_init(description),
         "tests/test_basic.py": _template_rs_test(pkg),
         "tests/hello.rs": _template_rs_rust_test(pkg),
         "README.md": _template_rs_readme(proj, test, build),
@@ -1139,7 +1140,7 @@ def ship_zig_new(
         "setup.py": _template_zig_setup(),
         "build_lib.py": _template_zig_build(pkg),
         "src/lib.zig": _template_zig_lib(),
-        f"{pkg}/__init__.py": _template_zig_init(),
+        f"{pkg}/__init__.py": _template_zig_init(description),
         f"{pkg}/_libpath.py": _template_zig_libpath(pkg),
         f"{pkg}/_ffi.py": _template_zig_ffi(),
         "tests/test_basic.py": _template_zig_test(pkg),
