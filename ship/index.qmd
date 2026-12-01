@@ -28,7 +28,7 @@ from _index import industry_grid, feature_grid, testimonial_grid
 
 ## <span style='color:#009AF1'>Trusted</span> in industry
 
-### Organizations using `nbdev`, `fastship`'s predecessor
+### Organizations using nbdev, fastship's predecessor
 
 ```{python}
 #| echo: false
@@ -44,7 +44,7 @@ print(industry_grid())
 
 ## <span style='color:#009AF1'>Interactive development</span><br>without compromise
 
-### Mix notebooks, plain `.py` modules, Markdown, `.qmd`, Rust, Zig, and npm freely. `fastship` turns exploration into tested code, fast static sites, LLM-ready docs, and one-command releases — with no Quarto or Jupyter required.
+### Mix notebooks, plain `.py` modules, Markdown, `.qmd`, Rust, Zig, and npm freely. fastship turns exploration into tested code, fast static sites, LLM-ready docs, and one-command releases — with no Quarto or Jupyter required.
 
 :::
 
@@ -60,9 +60,9 @@ print(feature_grid())
 
 ::: {.hero-banner}
 
-## What experts said about `nbdev`
+## What experts said about nbdev
 
-### `fastship` is the successor to `nbdev`, building on ideas from `nbdev` and Quarto.
+### fastship is the successor to nbdev, building on ideas from nbdev and Quarto.
 
 :::
 

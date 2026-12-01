@@ -7,10 +7,9 @@ def img(fname, cls=None, height=None, relative=None, link=False, **kwargs):
     src = f'images/{fname}'
     attrs = dict(src=src, **kwargs)
     if cls: attrs['cls'] = cls
-    if height: attrs['height'] = f'{height}px'
-    if relative:
-        pos, px = relative
-        attrs['style'] = f'position: relative; {pos}: {px}px'
+    style = [f'height: {height}px'] if height else []
+    if relative: style.append(f'position: relative; {relative[0]}: {relative[1]}px')
+    if style: attrs['style'] = '; '.join(style)
     el = Img(**attrs)
     return A(el, href=src) if link else el
 
