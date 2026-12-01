@@ -3,7 +3,8 @@
 
 # Original copyright 2022 Gram, MIT license; https://github.com/orsinium-labs/generative-art; Changes copyright Jeremy Howard
 
-import math,svg
+import math
+from fastcore.xml import Svg, Circle as SvgCircle, to_xml
 from random import randint,random,seed
 from typing import NamedTuple
 
@@ -22,12 +23,12 @@ class Circle(NamedTuple):
     def contains(self, point): return self.c.distance_to(point) <= self.r
     def min_distance(self, other): return abs(self.r - self.c.distance_to(other))
     def render(self, stroke= "none", fill= "none"):
-        return svg.Circle( cx=self.c.x, cy=self.c.y, r=self.r, stroke=stroke, stroke_width=1, fill=fill,)
+        return SvgCircle(cx=self.c.x, cy=self.c.y, r=self.r, stroke=stroke, stroke_width=1, fill=fill)
 
 
 class Generator:
     size=800; min_shift=20; max_shift=60; min_width=20; min_circles=200; max_circles=300; min_radius=4
-    def generate(self): return svg.SVG( width=self.size, height=self.size, xmlns='http://www.w3.org/2000/svg', elements=list(self.iter_elements()),)
+    def generate(self): return to_xml(Svg(*self.iter_elements(), width=self.size, height=self.size, xmlns='http://www.w3.org/2000/svg'), indent=False)
     def color(self): return f'hsl({randint(0, 360)}, {randint(75, 100)}%, 50%)'
 
     def __init__(self):
