@@ -28,12 +28,12 @@ uv pip install fastship
 Create a new project in seconds:
 
 ```sh
-ship-new my-project                  # plain Python package
-ship-new my-project --nb             # Python package with starter notebooks in ship/
-ship-new my-project --kind maturin   # Rust/PyO3 Cargo workspace (add --nb for hybrid)
-ship-new my-project --kind crate     # pure Rust crate
-ship-new my-project --kind zig       # Zig-backed CFFI Python package
-ship-new my-site --kind site         # standalone website or blog with ship.toml
+ship-new my-pkg                # plain Python package
+ship-new my-pkg --nb           # Python package with notebooks in ship/
+ship-new my-pkg --kind maturin # Rust/PyO3 workspace (+ --nb for hybrid)
+ship-new my-pkg --kind crate   # pure Rust crate
+ship-new my-pkg --kind zig     # Zig-backed CFFI Python package
+ship-new my-site --kind site   # standalone website or blog with ship.toml
 ```
 
 Inside a project, the core loop is:
@@ -92,7 +92,7 @@ ship-zig-build            Build the current platform wheel for a `fastship` Zig 
 
 ## FAQ
 
-### Q: What is the warning "Found a cell containing mix of imports and computations. Please use separate cells"?
+**Q: What is the warning "Found a cell containing mix of imports and computations. Please use separate cells"?**
 
 A: You should not have cells that are not exported, *and* contain a mix of `import` statements along with other code. For instance, don't do this in a single cell:
 
@@ -107,7 +107,7 @@ Only top-level statements count: `try: import` blocks and imports inside functio
 
 The reason for this is that when we create your documentation website, we ensure that all of the signatures for functions you document are up to date, by running the imports, exported cells, and [`show_doc`](https://ship.fast.ai/api/showdoc.html#show_doc) functions in your notebooks. When you mix imports with other code, that other code will be run too, which can cause errors (or at least slowdowns) when creating your website.
 
-### Q: Someone told me not to use notebooks for "serious" software development!
+**Q: Someone told me not to use notebooks for "serious" software development!**
 
 A: [Watch this video](https://youtu.be/9Q6sLbz37gk). Don't worry, we still get this too, despite having used `nbdev` and `fastship` across a wide range of production software projects including [deep learning libraries](https://github.com/fastai/fastai), [API clients](https://github.com/AnswerDotAI/ghapi), [Python language extensions](https://github.com/AnswerDotAI/fastcore), [web frameworks](https://github.com/AnswerDotAI/fasthtml), and more!
 
