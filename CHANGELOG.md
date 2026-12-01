@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.20
+
+### Bug Fixes
+
+- Only auto-run pytest on tests/ directories containing Python test files ([#61](https://github.com/AnswerDotAI/fastship/pull/61)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.19
 
 ### Bug Fixes
