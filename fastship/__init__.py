@@ -2,7 +2,7 @@
 
 # - title: Top-level API
 
-__version__ = "0.1.19"
+__version__ = "0.1.20"
 
 
 def __getattr__(name):
