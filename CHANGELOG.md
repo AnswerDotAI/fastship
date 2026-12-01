@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.18
+
+### New Features
+
+- Unify nbdev, octavo, and fastship into a single project ([#59](https://github.com/AnswerDotAI/fastship/pull/59)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.17
 
 ### Breaking Changes
