@@ -15,7 +15,7 @@ _workspace = '[workspace]\nmembers = []\n[workspace.package]\nversion = "0.1.2"\
 def test_cargo_bump_changes_only_authoritative_version(tmp_path, cargo, old, new):
     manifest = tmp_path/"Cargo.toml"
     manifest.write_text(cargo)
-    cfg = cfgmod.get_crate_config(tmp_path)
+    cfg = cfgmod.get_config(tmp_path)
     assert cfg.version == old
-    assert cfgmod.cargo_bump(cfg) == new
+    assert cfgmod.bump_cfg(cfg) == new
     assert manifest.read_text() == cargo.replace(f'version = "{old}"', f'version = "{new}"')

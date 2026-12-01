@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="fastship mark">
+  <defs>
+    <linearGradient id="fs-grad" x1="0%" y1="10%" x2="100%" y2="90%">
+      <stop offset="0%" stop-color="#F2B28A"/>
+      <stop offset="48%" stop-color="#D45FA8"/>
+      <stop offset="100%" stop-color="#4F63D8"/>
+    </linearGradient>
+    <radialGradient id="fs-warm" cx="14%" cy="88%" r="60%">
+      <stop offset="0%" stop-color="#F8CD99" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#F8CD99" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#fs-grad)"/>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#fs-warm)"/>
+  <rect x="2.6" y="2.6" width="58.8" height="58.8" rx="14.4" fill="none" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="1.2"/>
+  <path d="M33.5 13 L53 26.5 L33.5 40 L37.8 30 L13 30 L17.5 23 L37.8 23 Z" fill="#FFFFFF"/>
+  <path d="M13 37.5 L30.5 37.5 L27 43.2 L9.5 43.2 Z" fill="#FFFFFF" opacity="0.88"/>
+  <path d="M17.5 47 L38.5 47 L35 52.7 L14 52.7 Z" fill="#FFFFFF" opacity="0.66"/>
+</svg>

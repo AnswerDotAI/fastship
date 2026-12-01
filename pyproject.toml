@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fastship"
 dynamic = ["version"]
-description = "Local-first Python project scaffolding and release tools"
+description = "Build, test, document, and ship Python, Rust, Zig, npm, and web projects fast"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 authors = [{ name = "Jeremy Howard" }]
-keywords = ["release", "pypi", "github", "ghapi", "twine", "versioning"]
+keywords = ["fastship", "nbdev", "octavo", "docs", "notebooks", "release", "pypi", "github", "versioning"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
@@ -20,45 +20,71 @@ classifiers = [
   "Topic :: Software Development :: Version Control :: Git",
 ]
 
-dependencies = ["fastcore>=2.3.3", "tomlkit>=0.13"]
+dependencies = [
+  "aidialog>=0.0.44",
+  "aihist>=0.1.2",
+  "execnb>=0.4.1",
+  "fast5ever>=0.1.7",
+  "fastcore>=2.3.13",
+  "fastgit>=0.1.0",
+  "ghapi>=2.1.4",
+  "mdhtml[fill,hl]>=0.1.53",
+  "packaging",
+  "pagefind[bin]",
+  "pyskills>=0.0.45",
+  "pyyaml>=6.0",
+  "tomlkit>=0.13",
+  "watchdog",
+]
 
 [project.optional-dependencies]
-release = [
-  "aai-octavo>=0.0.5",
-  "ghapi>=2.1.4",
-  "fastgit>=0.0.7",
-  "build>=1.0.0",
-  "twine>=5.0.0",
-  "nbdev>=3.3.30",
-  "pyyaml>=6.0",
+dev = [
+  "pytest",
+  "nbdev-numpy",
+  "nbdev-stdlib",
+  "plum-dispatch",
+  "pandas",
+  "matplotlib",
 ]
-all = ["fastship[release]"]
-dev = ["fastship[release]", "pytest"]
 
 [project.urls]
-Source = "https://github.com/answerdotai/fastship"
-Documentation = "https://answerdotai.github.io/fastship/"
+Source = "https://github.com/AnswerDotAI/fastship"
+Documentation = "https://ship.fast.ai/"
 
 [project.scripts]
+ship-docs = "fastship.cli:ship_docs"
+ship-preview = "fastship.cli:ship_preview"
+ship-readme = "fastship.cli:ship_readme"
+ship-prepare = "fastship.cli:prepare"
+ship-watch = "fastship.cli:watch_export"
+ship-help = "fastship.cli:chelp"
+ship-migrate-quarto = "fastship.migrate:ship_migrate_quarto"
+ship-llms = "fastship.llms:llms_cli"
+ship-pages = "fastship.ghpages:ship_pages"
+ship-export = "fastship.export:ship_export"
+ship-sync = "fastship.sync:ship_update"
+ship-merge = "fastship.merge:ship_merge"
+ship-fix = "fastship.merge:ship_fix"
+ship-clean = "fastship.clean:ship_clean"
+ship-diff = "fastship.diff:ship_diff"
+ship-diff-driver = "fastship.diff:ship_diff_driver"
+ship-test = "fastship.test:ship_test"
 ship-bump = "fastship.config:ship_bump"
-ship-pypi = "fastship.release:ship_pypi"
 ship-changelog = "fastship.release:ship_changelog"
+ship-pypi = "fastship.release:ship_pypi"
 ship-gh = "fastship.release:ship_release_gh"
 ship-release = "fastship.release:ship_release"
-ship-new = "fastship.release:ship_new"
-ship-rs-new = "fastship.release:ship_rs_new"
-ship-crate-new = "fastship.release:ship_crate_new"
 ship-pr = "fastship.release:ship_pr"
-ship-rs-init = "fastship.release:ship_rs_init"
-ship-rs-build = "fastship.release:ship_rs_build"
-ship-zig-new = "fastship.release:ship_zig_new"
-ship-zig-build = "fastship.release:ship_zig_build"
-ship-npm-init = "fastship.release:ship_npm_init"
+ship-new = "fastship.scaffold:ship_new"
+ship-rs-init = "fastship.scaffold:ship_rs_init"
+ship-rs-build = "fastship.scaffold:ship_rs_build"
+ship-zig-build = "fastship.scaffold:ship_zig_build"
+ship-npm-init = "fastship.scaffold:ship_npm_init"
 
 [project.entry-points.pyskills]
 fastship = "fastship.skill"
 
-[project.entry-points.nbdev]
+[project.entry-points.fastship]
 fastship = "fastship._modidx:d"
 
 [tool.setuptools.dynamic]
@@ -71,4 +97,45 @@ include-package-data = false
 include = ["fastship"]
 
 [tool.setuptools.package-data]
-fastship = ["LICENSE"]
+fastship = ["LICENSE", "*.css", "*.js", "icons/*.svg", "templates/*.yml"]
+
+[tool.fastship]
+lib-path = "fastship"
+to-meta = ["export"]
+site-url = "https://ship.fast.ai"
+readme-nb = "getting_started.ipynb"
+llms-extra = { Docs = ["fastship.notebooks", "fastship.moddocs"] }
+title = "fastship"
+favicon = "favicon.png"
+logo = "images/logo-mark.svg"
+image = "images/card.png"
+math = "dollars"
+toc = true
+toc-depth = 4
+nav-links = [
+  { text = "Get Started", href = "getting_started.html" },
+  { text = "Tutorials", href = "tutorials/index.html" },
+  { text = "Explanations", href = "explanations/index.html" },
+  { text = "API", href = "api/index.html" },
+  { text = "Help", children = [
+    { text = "Report an Issue", href = "https://github.com/AnswerDotAI/fastship/issues" },
+    { text = "Fast.ai Forum", href = "https://forums.fast.ai/" },
+    { text = "FAQ", href = "getting_started.html#faq" },
+  ] },
+]
+tools = [
+  { icon = "github", href = "https://github.com/AnswerDotAI/fastship", label = "GitHub" },
+  { icon = "x", href = "https://twitter.com/fastdotai", label = "Fast.ai Twitter" },
+]
+
+[tool.fastship.open-graph]
+image = "images/card.png"
+image-alt = "fastship workflow: author in notebooks, Python, Markdown, or Rust, then automate GitHub Actions CI, built-in docs and blogs, LLM docs, and multi-registry releases"
+image-width = 2400
+image-height = 1120
+
+[tool.fastship.twitter-card]
+image = "images/card.png"
+image-alt = "fastship workflow: author in notebooks, Python, Markdown, or Rust, then automate GitHub Actions CI, built-in docs and blogs, LLM docs, and multi-registry releases"
+image-width = 2400
+image-height = 1120
