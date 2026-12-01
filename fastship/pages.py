@@ -101,20 +101,21 @@ class DocProc:
         local_libs=None, # Package names whose symbol links emit root-relative `/...` URLs for `Linker`
         strip_libs=None, # Package names stripped for bare symbol lookups (defaults to `local_libs`)
         extra=None,      # Optional live `{mod: {sym: (doc_path, py_path)}}` map for hand-written `.py` modules
+        incl_libs=None,  # Optional package names restricting entry-point loading
     ):
         self.local_libs = tuple(local_libs or ())
-        self.strip_libs, self.extra, self._nl = strip_libs, extra, None
+        self.strip_libs, self.extra, self.incl_libs, self._nl = strip_libs, extra, incl_libs, None
 
     @property
     def nl(self):
         if self._nl is None:
             from fastship.doclinks import DocLookup
-            self._nl = DocLookup(strip_libs=self.strip_libs or self.local_libs or None,
-                                 local_libs=self.local_libs, extra=self.extra)
+            strip = self.local_libs or None if self.strip_libs is None else self.strip_libs
+            self._nl = DocLookup(strip_libs=strip, incl_libs=self.incl_libs, local_libs=self.local_libs, extra=self.extra)
         return self._nl
 
-    def __getstate__(self): return (self.local_libs, self.strip_libs, self.extra)
-    def __setstate__(self, st): self.local_libs, self.strip_libs, self.extra, self._nl = (*st, None)
+    def __getstate__(self): return (self.local_libs, self.strip_libs, self.extra, self.incl_libs)
+    def __setstate__(self, st): self.local_libs, self.strip_libs, self.extra, self.incl_libs, self._nl = (*st, None)
 
     def __call__(self, nb):
         from fastship.doclinks import _use_lookup

@@ -139,7 +139,7 @@ def _build_lookup_table(strip_libs=(), incl_libs=None, skip_mods=None, local_lib
     entries = {}
     for grp in ('nbdev', 'fastship'):
         for o in entry_points(group=grp):
-            if incl_libs is not None and o.dist.name not in incl_libs: continue
+            if incl_libs is not None and o.dist.name not in incl_libs and o.name not in incl_libs: continue
             try: entries[o.name] = _qual_syms(_load_ep(o), local=o.name in local_set)
             except Exception: pass
     py_syms = merge(*L(o['syms'].values() for o in entries.values()).concat())
