@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.19
+
+### Bug Fixes
+
+- Restrict ship-readme symbol links to local packages and remove octavo mentions ([#60](https://github.com/AnswerDotAI/fastship/pull/60)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.18
 
 ### New Features
