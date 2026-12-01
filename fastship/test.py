@@ -178,7 +178,9 @@ def _pytest_testpaths(root: Path, data: dict) -> list[Path]:
     raw = nested_idx(data, "tool", "pytest", "ini_options", "testpaths") or nested_idx(data, "tool", "pytest", "testpaths")
     paths = [raw] if isinstance(raw, str) else list(raw or ())
     res = [(root / o).resolve() for o in paths if o]
-    if (d := (root / "tests").resolve()).is_dir() and d not in res: res.append(d)
+    d = (root / "tests").resolve()
+    if d.is_dir() and d not in res and any(p.name.startswith("test_") or p.name.endswith("_test.py") for p in d.rglob("*.py")):
+        res.append(d)
     return res
 
 
