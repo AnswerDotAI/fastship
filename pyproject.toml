@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 authors = [{ name = "Jeremy Howard" }]
-keywords = ["fastship", "nbdev", "octavo", "docs", "notebooks", "release", "pypi", "github", "versioning"]
+keywords = ["fastship", "nbdev", "docs", "notebooks", "release", "pypi", "github", "versioning"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",

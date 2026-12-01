@@ -176,7 +176,7 @@ def ship_readme(
     if chk_time and dest.exists() and dest.stat().st_mtime >= src.stat().st_mtime: return
     with working_directory(cfg.root):
         libs = _local_libs(cfg.data, cfg.pkg)
-        proc = DocProc(strip_libs=libs or None)
+        proc = DocProc(strip_libs=libs, incl_libs=libs)
         doc = md2doc(ipynb2md(src, nbproc=proc, html1st=False))
         head = f'# {doc.meta["title"]}\n\n' if doc.meta.get('title') else ''
         if desc := doc.meta.get('description'): head += f'{desc}\n\n'

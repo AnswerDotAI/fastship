@@ -62,7 +62,7 @@ print(feature_grid())
 
 ## What experts said about `nbdev`
 
-### `fastship` is the successor to `nbdev`, unifying `nbdev`, `fastship`, and `octavo` into one tool.
+### `fastship` is the successor to `nbdev`, building on ideas from `nbdev` and Quarto.
 
 :::
 
