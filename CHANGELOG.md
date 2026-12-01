@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.22
+
+### Bug Fixes
+
+- Require mdhtml>=0.1.56 and fix homepage logo heights and heading typography ([#62](https://github.com/AnswerDotAI/fastship/pull/62)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.21
 
 ### Bug Fixes
