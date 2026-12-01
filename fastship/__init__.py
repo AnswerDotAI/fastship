@@ -1,34 +1,12 @@
-"""fastship: tiny local-first release tools for modern Python projects.
+"""Build, test, document, and ship Python, Rust, Zig, npm, and web projects fast"""
 
-Provides project scaffolding, version bumps, changelogs, and releases for plain Python, maturin, and Zig-backed packages.
+# - title: Top-level API
 
-See README.md for setup.
-"""
 __version__ = "0.1.18"
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def __getattr__(name):
+    if name == "ship_export":
+        from .export import ship_export
+        return ship_export
+    raise AttributeError(f"module 'fastship' has no attribute {name!r}")
