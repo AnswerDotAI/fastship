@@ -28,12 +28,14 @@ def _clean_cell_output_id(lines):
 
 # %% #b4cde615
 def _clean_cell_output(cell, clean_ids):
-    "Remove `cell` output execution count and optionally ids from text reprs"
+    "Remove `cell` output execution count, optionally ids from text reprs, and mimetypes listed under `fastship.strip` or `nbdev.strip`"
     outputs = cell.get('outputs', [])
     for o in outputs:
         if 'execution_count' in o: o['execution_count'] = None
         data = o.get('data', {})
         data.pop("application/vnd.google.colaboratory.intrinsic+json", None)
+        for ns in ('fastship', 'nbdev'):
+            for k in nested_idx(o, 'metadata', ns, 'strip') or []: data.pop(k, None)
         for k in data:
             if k.startswith('text') and clean_ids: data[k] = _clean_cell_output_id(data[k])
             if k.startswith('image') and "svg" not in k: data[k] = data[k].rstrip()
