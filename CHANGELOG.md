@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.23
+
+### Bug Fixes
+
+- Skip gitignored files in source_files ([#63](https://github.com/AnswerDotAI/fastship/pull/63)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.22
 
 ### Bug Fixes
