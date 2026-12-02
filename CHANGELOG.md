@@ -2,6 +2,14 @@
 
 <!-- do not remove -->
 
+## 0.1.24
+
+### Bug Fixes
+
+- Restore MIME output stripping in ship-clean ([#65](https://github.com/AnswerDotAI/fastship/pull/65)), thanks to [@jph00](https://github.com/jph00)
+- Normalize relative listing image paths and exclude unmerged PRs from changelogs ([#64](https://github.com/AnswerDotAI/fastship/pull/64)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.23
 
 ### Bug Fixes
