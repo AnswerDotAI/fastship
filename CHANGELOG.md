@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.25
+
+### Bug Fixes
+
+- Mark notebook outputs and panel tabsets as .unlisted ([#66](https://github.com/AnswerDotAI/fastship/pull/66)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.24
 
 ### Bug Fixes
