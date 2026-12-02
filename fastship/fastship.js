@@ -89,7 +89,7 @@ document.querySelectorAll('.panel-tabset').forEach(set => {
 });
 
 document.querySelectorAll('main[prose] h1[id], main[prose] h2[id], main[prose] h3[id], main[prose] h4[id]').forEach(h => {
-    if (h.closest('details') || h.querySelector(':scope > a.h-anchor')) return;
+    if (h.closest('details, .unlisted') || h.querySelector(':scope > a.h-anchor')) return;
     const a = document.createElement('a');
     a.className = 'h-anchor';
     a.href = '#' + h.id;
