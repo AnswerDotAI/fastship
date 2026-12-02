@@ -32,6 +32,7 @@ from io import StringIO
 from fastcore.utils import *
 from fastcore.nbio import read_nb, mk_cell
 from fastcore.parallel import parallel
+from fastgit import Git
 from aidialog.dialog import Dialog, Message
 from aidialog.ipynb import unhome_atts
 from execnb.shell import CaptureShell
@@ -81,16 +82,22 @@ def hidden(rel):
     "Is any part of `rel` a dotfile or underscore-prefixed?"
     return any(o[0] in '._' for o in Path(rel).parts)
 
+def _git_ignored(root):
+    if not root.is_dir() or not (g := Git(root)).exists: return set()
+    out = g.ls_files(o=True, i=True, exclude_standard=True, directory=True, z=True) or ''
+    return {o.rstrip('/') for o in out.split('\0') if o}
+
 def source_files(
     root:str,    # Directory of source documents
     exclude=None # Glob patterns, relative to `root`, of paths to leave out
 ):
-    "Paths relative to `root` of the files a site publishes: not hidden, not `ship.toml`, and not matching `exclude`"
+    "Paths relative to `root` of the files a site publishes: not hidden, not gitignored, not `ship.toml`, and not matching `exclude`"
     root = Path(root).expanduser()
+    ign = _git_ignored(root)
     def rel(p, nm): return Path(p, nm).relative_to(root).as_posix()
     def skip(p, nm):
         r = rel(p, nm)
-        return hidden(r) or any(fnmatch(r, o) for o in exclude or ())
+        return hidden(r) or r in ign or any(fnmatch(r, o) for o in exclude or ())
     return L(walk(root, keep_file=lambda p,nm: not skip(p, nm) and rel(p, nm)!=CFG_FILE, skip_folder=skip, func=rel))
 
 # %% #c98e2887
