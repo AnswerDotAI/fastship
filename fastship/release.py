@@ -247,7 +247,8 @@ class Release:
         self.gh = _gh_api(owner, repo, token, self.cfg.root)
 
     async def _issues(self, label: str):
-        return await self.gh.issues.list_for_repo(state="closed", sort="created", since=self.commit_date, labels=label)
+        its = await self.gh.issues.list_for_repo(state="closed", sort="created", since=self.commit_date, labels=label)
+        return [o for o in its if (pr.get("merged_at") if (pr := o.get("pull_request")) else o.get("state_reason") != "not_planned")]
 
     async def _issue_groups(self): return await asyncio.gather(*map(self._issues, self.groups.keys()))
 
