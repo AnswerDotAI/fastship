@@ -92,7 +92,7 @@ def msg2md(m,              # The message to render
             code = fenced(f'## {summary}\n\n{code}', panel, ch=':')
         parts = [code]
     if m.directive('output')!='false':
-        rf,wrap = (_asis_md, noop) if m.directive('output')=='asis' else (partial(render_md, html1st=html1st), partial(fenced, info=' output', ch=':'))
+        rf,wrap = (_asis_md, noop) if m.directive('output')=='asis' else (partial(render_md, html1st=html1st), partial(fenced, info=' {.output .unlisted}', ch=':'))
         if outs:=rf(m.output or []): parts.append(wrap(outs))
     return '\n\n'.join(parts) or None
 
@@ -267,10 +267,18 @@ def _margin_groups(html):
         for o in run: o.detach()
     return dom.to_html()
 
+def _unlisted_tabsets(frag):
+    if 'panel-tabset' not in frag: return frag
+    dom = mdhtml2dom(frag)
+    for el in _els(dom):
+        if el.name=='div' and el.has_class('panel-tabset') and not el.has_class('unlisted'):
+            el.attrs['class'] = f"{el.attrs['class']} unlisted"
+    return dom.to_html()
+
 @patch
 def to_html(self:Doc, link=None, **kwargs):
     "Render HTML with an optional link-rewriting callable; pass `kwargs` to `mdhtml2html`"
-    frag = relink(self.frag, link) if link else self.frag
+    frag = _unlisted_tabsets(relink(self.frag, link) if link else self.frag)
     html = mdhtml2html(frag, toc=True, **kwargs)
     i = html.index(_TOCEND)+len(_TOCEND) if html.startswith('<nav') else 0
     return Rendered(_margin_groups(html[i:]), html[:i], self.warnings+list(html.warnings))
