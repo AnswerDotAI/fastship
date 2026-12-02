@@ -112,11 +112,13 @@ image = "images/card.png"
 math = "dollars"
 toc = true
 toc-depth = 4
+draft-mode = "unlinked"
 nav-links = [
   { text = "Get Started", href = "getting_started.html" },
   { text = "Tutorials", href = "tutorials/index.html" },
   { text = "Explanations", href = "explanations/index.html" },
   { text = "API", href = "api/index.html" },
+  { text = "Blog", href = "blog/index.html" },
   { text = "Help", children = [
     { text = "Report an Issue", href = "https://github.com/AnswerDotAI/fastship/issues" },
     { text = "Fast.ai Forum", href = "https://forums.fast.ai/" },
