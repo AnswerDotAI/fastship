@@ -32,7 +32,7 @@ __all__ = ['DEFAULTS', 'DOC_EXTS', 'BLOCK_KEYS', 'SITE_KEYS', 'PAGE_KEYS', 'DEFA
            'unknown_keys', 'resolve_output']
 
 # %% #3e5dc2d7
-import importlib, os, shutil, warnings
+import importlib, os, posixpath, shutil, warnings
 from html import escape, unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from fastcore.utils import *
@@ -562,7 +562,7 @@ def _rss_date(d):
 def _img_href(img:str, rel:str):
     "Image path `img` from the source document at `rel`, made relative to the site root unless it is a URL or already rooted"
     if not img or '://' in img or img.startswith('/'): return img
-    return '/' + str(Path(rel).parent / img)
+    return posixpath.normpath('/' + (Path(rel).parent / img).as_posix().lstrip('/'))
 
 @patch
 def listing_pages(self:Site, page:Page, sort:str=None):
