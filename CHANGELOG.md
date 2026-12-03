@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.26
+
+### Bug Fixes
+
+- Resolve the default branch instead of the active branch in `branch()` ([#67](https://github.com/AnswerDotAI/fastship/pull/67)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.25
 
 ### Bug Fixes
