@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.27
+
+### New Features
+
+- Mark code output divs .unnumbered as well as .unlisted ([#68](https://github.com/AnswerDotAI/fastship/pull/68)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.26
 
 ### Bug Fixes
