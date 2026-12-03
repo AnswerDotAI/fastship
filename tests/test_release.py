@@ -1,4 +1,5 @@
 import fastship.config as cfgmod
+from fastgit import Git
 
 
 def test_static_version_bump_synchronizes_copies_without_changing_init(tmp_path, monkeypatch):
@@ -23,3 +24,12 @@ version-files = ["version.txt"]
     assert pyproject.read_text() == before.replace("1.0.0.post1", "1.0.0.post2")
     assert copy.read_text() == "release: 1.0.0.post2\n"
     assert init.read_text() == init_before
+
+
+def test_branch_uses_default_not_current_branch(tmp_path):
+    g = Git(tmp_path, raise_exc=True)
+    g.init("-b", "pr/demo")
+    assert cfgmod.branch(path=tmp_path) == "main"
+    g.symbolic_ref("refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+    assert cfgmod.branch(path=tmp_path) == "master"
+    assert cfgmod.branch({"branch": "release"}, path=tmp_path) == "release"
