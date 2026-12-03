@@ -92,7 +92,7 @@ def msg2md(m,              # The message to render
             code = fenced(f'## {summary}\n\n{code}', panel, ch=':')
         parts = [code]
     if m.directive('output')!='false':
-        rf,wrap = (_asis_md, noop) if m.directive('output')=='asis' else (partial(render_md, html1st=html1st), partial(fenced, info=' {.output .unlisted}', ch=':'))
+        rf,wrap = (_asis_md, noop) if m.directive('output')=='asis' else (partial(render_md, html1st=html1st), partial(fenced, info=' {.output .unlisted .unnumbered}', ch=':'))
         if outs:=rf(m.output or []): parts.append(wrap(outs))
     return '\n\n'.join(parts) or None
 
