@@ -577,7 +577,7 @@ def ship_new(
 
 @call_parse
 def ship_rs_init(
-    branch: str = None, # Release branch for `[tool.fastship]` (defaults to existing or current branch)
+    branch: str = None, # Release branch for `[tool.fastship]` (defaults to existing or default branch)
     force: bool = False, # Overwrite existing `[tool.fastship]` keys
 ):
     """Configure an existing maturin/PyO3 project's `pyproject.toml` for `fastship` without modifying application source files.
@@ -592,14 +592,14 @@ def ship_rs_init(
     _ensure_project_dynamic_version(pyproj)
     toml_set(pyproj, "project.optional-dependencies", dict(dev=_RS_DEV_DEPS), replace=False)
     ship, _ = read_ship_cfg(root, data)
-    toml_set(pyproj, "tool.fastship", dict(branch=branch or default_branch(ship)), replace=force)
+    toml_set(pyproj, "tool.fastship", dict(branch=branch or default_branch(ship, path=root)), replace=force)
     print(f"Updated {pyproj}")
     print('To expose Cargo version at runtime, add in your PyO3 module:\n  m.add("__version__", env!("CARGO_PKG_VERSION"))?;\nAnd re-export `__version__` from your Python package `__init__.py` if wrapped.')
 
 
 @call_parse
 def ship_npm_init(
-    branch: str = None, # Release branch for `[tool.fastship]` (defaults to existing or current branch)
+    branch: str = None, # Release branch for `[tool.fastship]` (defaults to existing or default branch)
     force: bool = False, # Overwrite an existing `.github/workflows/ci.yml`
 ) -> Path: # Path to the generated `.github/workflows/ci.yml`
     """Configure an existing Python+npm or npm-only project for tag-triggered OIDC releases via GitHub Actions.
@@ -627,7 +627,7 @@ def ship_npm_init(
         ship, _ = read_ship_cfg(root, data)
         vf = list(ship.get("version_files") or [])
         if "package.json" not in vf: vf.append("package.json")
-        toml_set(marker, "tool.fastship", {"branch": branch or default_branch(ship), "release": "tag", "version-files": vf}, replace=True)
+        toml_set(marker, "tool.fastship", {"branch": branch or default_branch(ship, path=root), "release": "tag", "version-files": vf}, replace=True)
         print(f"Updated {marker}")
     has_build = bool((pkg.get("scripts") or {}).get("build"))
     has_deps = bool(pkg.get("dependencies") or pkg.get("devDependencies"))

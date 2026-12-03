@@ -23,7 +23,7 @@ from pathlib import Path
 from fastcore.all import *  # Path, nested_idx, run, call_parse, CliError, ...
 from fastgit import Git
 
-from .config import DEFAULT_LABEL_GROUPS, ShipConfig, bump_cfg, get_config, parse_repo, project_type, version_copies, version_source
+from .config import DEFAULT_LABEL_GROUPS, ShipConfig, branch as default_branch, bump_cfg, get_config, parse_repo, project_type, version_copies, version_source
 
 CHANGELOG_MARKER = "<!-- do not remove -->\n"
 CHANGELOG_TMPL = f"# Release notes\n\n{CHANGELOG_MARKER}"
@@ -388,8 +388,7 @@ async def ship_pr(
     g = Git(path, raise_exc=True)
     if not g.exists: raise CliError("Not a git repository")
 
-    try: default = g.symbolic_ref("refs/remotes/origin/HEAD", short=True).strip().removeprefix("origin/")
-    except Exception: default = "main"
+    default = default_branch(path=Path(path))
 
     current = g.branch(show_current=True).strip()
     if current != default: raise CliError(f"Must be on {default} branch (currently on {current})")

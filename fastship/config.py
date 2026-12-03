@@ -439,8 +439,8 @@ def is_maturin_project(data: dict) -> bool:
 
 
 def branch(ship: dict = None, path: Path = None) -> str:
-    "Resolve the target git branch: configured `branch`, else current git branch, else `'main'`."
-    return (ship or {}).get("branch") or git_cmd("branch --show-current", "main", path=path)
+    "Resolve the default git branch: configured `branch`, else `origin/HEAD`, else `'main'`."
+    return (ship or {}).get("branch") or git_cmd("symbolic-ref --short refs/remotes/origin/HEAD", path=path).removeprefix("origin/") or "main"
 
 
 def parse_repo(
@@ -480,7 +480,7 @@ def repo_slug(root: str | Path, data: dict = None) -> tuple[str | None, str | No
 
 
 def repo_branch(root: str | Path, data: dict = None, ship: dict = None) -> str:
-    "Return the project's configured or active git branch."
+    "Return the project's configured or default git branch."
     root, _, ship = _proj_data(root, data, ship)
     return branch(ship, path=root)
 
