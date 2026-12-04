@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.30
+
+### Bug Fixes
+
+- Fix ModuleMaker.make_all dropping @app.patch routes from __all__ ([#72](https://github.com/AnswerDotAI/fastship/pull/72)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.29
 
 ### New Features
