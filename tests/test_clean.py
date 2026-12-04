@@ -1,7 +1,6 @@
 import io, json, warnings
 from copy import deepcopy
 from pathlib import Path
-import nbformat
 
 from fastcore.nbio import dict2nb, mk_cell, nb2dict, nb2str, new_nb, read_nb, validate_nb, write_nb
 from fastcore.utils import working_directory
@@ -107,7 +106,8 @@ def test_to_meta_ship_clean_and_clean_jupyter(tmp_path):
     clean_jupyter(nb_p, model)
     assert ''.join(model['content']['cells'][0]['source']) == '1+1'
     assert model['content']['cells'][0]['metadata']['nbdev'] == dict(export='true')
-    nbformat.validate(nbformat.from_dict(model['content']))
+    validate_nb(model['content'])
+    assert set(model['content']['cells'][0]) <= {'id', 'cell_type', 'source', 'metadata', 'outputs', 'execution_count'}
 
     (proj/'pyproject.toml').write_text('[project]\nname="t"\n[tool.fastship]\njupyter_hooks=false\n', encoding='utf-8')
     untouched = dict(type='notebook', content=nb2dict(new_nb(['#| export\n1+1'])))

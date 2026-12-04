@@ -171,19 +171,24 @@ def ast_contains(trees, types, recurse=True):
     "Return whether any node in `trees` matches `types` (recursing into child nodes when `recurse` is True)"
     return any(isinstance(n, types) for t in L(trees) for n in (ast.walk(t) if recurse else (t,)))
 
-def _do_eval(cell):
-    if cell_lang(cell) != 'python': return
-    if not cell.source or is_export_call(cell.source): return
-    trees = cell.parsed_()
-    if cell.cell_type != 'code' or not trees: return
-    if cell.directives_.get('eval', '').lower() == 'false': return
+# %% #922a0fcd
+def _imp_bodies(t): return (t.body, t.orelse, getattr(t, 'finalbody', ()), *(h.body for h in getattr(t, 'handlers', ())))
 
+def _has_import(trees):
+    for t in trees:
+        if isinstance(t, (ast.Import, ast.ImportFrom)): return True
+        if isinstance(t, (ast.If, ast.Try, ast.TryStar)) and any(_has_import(b) for b in _imp_bodies(t)): return True
+    return False
+
+def _do_eval(cell):
+    if cell.cell_type != 'code' or cell_lang(cell) != 'python' or not cell.source or is_export_call(cell.source): return
+    if not (trees := cell.parsed_()) or cell.directives_.get('eval', '').lower() == 'false': return
     if cell.directives_.keys() & {'export','exports','exporti'}: return True
-    if ast_contains(trees, (ast.Import, ast.ImportFrom)):
+    if _has_import(trees):
         if ast_contains(trees, (ast.Import, ast.ImportFrom), recurse=False) and ast_contains(trees, (ast.Expr, ast.Assign), recurse=False):
             warn(f'Found cells containing imports and other code. See FAQ.\n---\n{cell.source}\n---\n')
         return True
-    if _show_docs(trees): return True
+    return bool(_show_docs(trees)) or None
 
 # %% #867cf721
 class exec_show_docs(Processor):
