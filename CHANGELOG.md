@@ -2,6 +2,14 @@
 
 <!-- do not remove -->
 
+## 0.1.29
+
+### New Features
+
+- Restrict `_do_eval` import detection to top-level and if/try blocks ([#71](https://github.com/AnswerDotAI/fastship/issues/71))
+- Add `merge_ranges`, `context_ranges`, and `is_export_call`; pass args/kwargs in instantiate ([#70](https://github.com/AnswerDotAI/fastship/issues/70))
+
+
 ## 0.1.28
 
 ### New Features
