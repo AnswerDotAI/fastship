@@ -15,7 +15,7 @@ from fastcore.script import *
 from fastcore.basics import *
 from fastcore.imports import *
 from fastcore.nbio import *
-from fastcore.pyparse import parse_py
+from fastcore.pyparse import parse_py, patch_targets
 
 import ast
 
@@ -46,7 +46,7 @@ def make_all(self:ModuleMaker, cells):
     # NB: "_all_" can include strings (names), or symbols, so we look for "id" or "value"
     all_vals = [v for o in trees if isinstance(o, (ast.Assign, ast.AnnAssign, ast.AugAssign))
         and getattr(o.targets[0] if isinstance(o, ast.Assign) else o.target, 'id', None)=='_all_' for v in _val_or_id(o)]
-    syms = [d.name for d in m.defs if d.is_public and not any(dec.startswith('patch') for dec in d.decos)]
+    syms = [d.name for d in m.defs if d.is_public and not patch_targets(d)]
     assigns = [nm for nm in m.assigns if not nm.startswith('_')]
     return L(assigns + syms + all_vals).unique()
 
