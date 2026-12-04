@@ -4,7 +4,10 @@ from fastcore.test import expect_fail
 from fastcore.utils import working_directory
 from watchdog.events import FileModifiedEvent, FileMovedEvent, DirModifiedEvent, DirDeletedEvent
 from fastship.cli import ship_docs, _rebuild, preview_change, _watch_changes
-from fastship.site import Site, _SiteSource
+from fastship.config import SHIP_KEYS, read_ship_cfg
+from fastship.pydocs import py_page_specs
+from fastship.site import PAGE_KEYS, SITE_KEYS, Site, _SiteSource, discover_project_pages, unknown_keys
+from fastship.test import run_py_mod
 
 
 def test_cli_output_paths():
@@ -79,3 +82,36 @@ def test_native_site_defaults(tmp_path):
     site = Site.from_dir(docs)
     assert (site.settings.title, site.settings.description) == ('cards', 'A card game')
     assert not Site.from_dir(docs, py_docs=False).settings.get('title')
+
+
+def test_py_page_placement_and_order(tmp_path):
+    (tmp_path/'pyproject.toml').write_text('[project]\nname = "demo"\nversion = "0.1.0"\n[tool.fastship]\napi-dir = ""\n')
+    ship, pkg = tmp_path/'ship', tmp_path/'demo'
+    for p in (ship, pkg): p.mkdir()
+    (ship/'03c_aio.md').write_text('# Async')
+    (ship/'04_docments.md').write_text('# Docments')
+    (pkg/'__init__.py').write_text('')
+    (pkg/'diff.py').write_text('"""Text diffs."""\n# - order: 03d\n# - title: Text diffs\ndef f(): return 1\n')
+    (pkg/'extra.py').write_text('"""Extra."""\n# - dir: ref\n# - order: 2\ndef g(): return 1\n')
+    (pkg/'custom.py').write_text('"""Custom."""\n# - path: guides/notes\n# - order: 1\ndef h(): return 1\n')
+    cfg = read_ship_cfg(tmp_path)[0]
+    pages, urls = discover_project_pages(tmp_path, docs_dir=ship, pkg_path=pkg, settings=cfg)
+    assert urls == {'demo.diff': 'diff.md', 'demo.extra': 'ref/extra.md', 'demo.custom': 'guides/notes.md'}
+    assert not unknown_keys(cfg, SITE_KEYS | SHIP_KEYS) and not any(unknown_keys(p.meta, PAGE_KEYS) for p in pages)
+    top = [o.nm for o in Site(pages, **cfg).sections if hasattr(o, 'nm')]
+    assert top == ['index', 'aio', 'diff', 'docments'] and not any(p.rel == 'api/index.md' for p in pages)
+    (pkg/'diff.py').write_text('"""Text diffs."""\n# - dir:\n# - order: 3d\ndef f(): return 1\n')
+    assert py_page_specs(tmp_path, pkg, docs_dir=ship, api_dir='api')[2]['demo.diff'] == 'diff.md'
+    (ship/'03d_diff.md').write_text('# Existing')
+    assert 'demo.diff' not in py_page_specs(tmp_path, pkg, docs_dir=ship, api_dir='api')[2]
+
+
+def test_run_py_mod_no_stdlib_shadow(tmp_path):
+    (tmp_path/'pyproject.toml').write_text('[project]\nname = "shadowdemo"\nversion = "0.1.0"\n')
+    pkg = tmp_path/'shadowdemo'
+    pkg.mkdir()
+    (pkg/'__init__.py').write_text('')
+    (pkg/'xml.py').write_text('raise RuntimeError("shadowed stdlib xml")\n')
+    (pkg/'mod.py').write_text('"""Mod.\n\n```{python}\nimport importlib.machinery as im, sys\nfrom pathlib import Path\nassert str(Path(__file__).parent) not in sys.path\nassert im.PathFinder.find_spec("xml").origin != str(Path(__file__).with_name("xml.py"))\nassert f() == 1\n```\n"""\ndef f(): return 1\n')
+    ok, _, err = run_py_mod(pkg/'mod.py')
+    assert ok, err

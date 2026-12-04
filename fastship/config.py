@@ -44,16 +44,17 @@ INIT_PY = "__init__.py"
 DEFAULT_LABEL_GROUPS = dict(breaking="Breaking Changes", enhancement="New Features", bug="Bug Fixes")
 _MARKER_TYPES = {PYPROJ: "py", "package.json": "npm", "Cargo.toml": "crate", CFG_FILE: "site"}
 _RE_PREFIX = re.compile(r"^(\d+)([a-zA-Z0-9]*)_")
+_RE_ORDER = re.compile(r"^(\d+)([a-zA-Z][a-zA-Z0-9]*)$")
 
 SHIP_DEFAULTS = dict(output="_docs", tst_flags="notest", recursive=True, readme_nb="index.ipynb",
     contributing_nb="contributing.ipynb", clean_ids=True, clear_all=False, jupyter_hooks=False, branch="main",
     doc_procs=[], export_procs=[], pre_docs=[], post_docs=[], to_meta=[], exec_all=False, test_use_ipython=False,
-    cell_timeout=600, wheel_only=False, changelog_file="CHANGELOG.md", version_files=[])
+    cell_timeout=600, wheel_only=False, changelog_file="CHANGELOG.md", version_files=[], api_dir="api")
 
 NB_KEYS = {"ship_path", "lib_path", "recursive", "tst_flags", "clean_ids", "clear_all", "to_meta",
     "allowed_metadata_keys", "allowed_cell_metadata_keys", "jupyter_hooks", "doc_procs", "export_procs",
     "pre_docs", "post_docs", "exec_all", "test_use_ipython", "cell_timeout", "cell_timing_min", "test_setup",
-    "strip_libs", "readme_nb", "contributing_nb", "strip_magics", "llms_exclude", "llms_extra"}
+    "strip_libs", "readme_nb", "contributing_nb", "strip_magics", "llms_exclude", "llms_extra", "api_dir"}
 RELEASE_KEYS = {"branch", "version_files", "wheel_only", "release", "changelog_file", "rs"}
 SHIP_KEYS = NB_KEYS | RELEASE_KEYS
 
@@ -578,6 +579,24 @@ def toml_set(
 def page_nm(rel: str | Path) -> str:
     "Output name of `rel`: its stem without any leading numeric prefix."
     return _RE_PREFIX.sub("", Path(rel).stem)
+
+
+def _parse_order(v):
+    "Parse frontmatter `order` (`int`, `float`, `(num, suffix)` tuple, or `'03d'` string), else `None`."
+    if v is None or isinstance(v, bool): return None
+    if isinstance(v, (int, float, tuple)): return v
+    s = str(v).strip()
+    if m := _RE_ORDER.match(s): return (int(m[1]), m[2])
+    try:
+        f = float(s)
+        return int(f) if f.is_integer() and "." not in s else f
+    except ValueError: return None
+
+
+def _order_tuple(v, default=999):
+    v = _parse_order(v)
+    if v is None: return (default, "")
+    return v if isinstance(v, tuple) else (v, "")
 
 
 def create_output(txt, mime: str) -> list[dict]:

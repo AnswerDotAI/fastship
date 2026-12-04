@@ -17,7 +17,7 @@ from fastcore.basics import _clsmethod
 from fastcore.docments import MarkdownRenderer, split_first_para
 from mdhtml import rewrite
 from pyskills.core import _first_para, _is_own, has_public_api, mod_items, pkg_mods
-from .config import docs_base_url, find_pkg_path, page_nm, project_defaults
+from .config import _order_tuple, docs_base_url, find_pkg_path, page_nm, project_defaults, read_ship_cfg
 
 __all__ = [
     'DocRenderer', 'py_frontmatter', 'py_fences', 'clean_doc_md',
@@ -54,7 +54,7 @@ def py_frontmatter(
     for ln in src.splitlines()[start:]:
         st = ln.strip()
         if not st: continue
-        if (mt := re.match(r'^#\s*-\s+([^:\s]+)\s*:\s*(\S.*)$', st)): kvs.append(f'{mt.group(1)}: {mt.group(2)}')
+        if (mt := re.match(r'^#\s*-\s+([^:\s]+)\s*:\s*(.*)$', st)): kvs.append(f'{mt.group(1)}: {mt.group(2)}')
         else: break
     if not kvs: return {}
     try: return frontmatter('---\n' + '\n'.join(kvs) + '\n---\n')[0]
@@ -212,7 +212,7 @@ def _py_page_meta(mod_nm: str, py: Path | None, src: str | None, raw_meta: dict 
     fm = {'title': title}
     if desc: fm['description'] = desc
     for k, v in raw_meta.items():
-        if k not in ('title', 'description', 'publish'): fm[k] = v
+        if k not in ('title', 'description', 'publish', 'dir', 'path'): fm[k] = v
     return fm, has_desc
 
 
@@ -304,10 +304,15 @@ def _publish_meta(src: str) -> dict | None:
     return meta
 
 
-def _py_order(meta: dict) -> float:
-    o = meta.get('order')
-    try: return float('inf') if o is None else float(o)
-    except (TypeError, ValueError): return float('inf')
+def _py_rel_md(pkg_name: str, mod_nm: str, meta: dict, api_dir: str) -> Path:
+    if (p := meta.get('path')) not in (None, ''):
+        rel = Path(str(p).strip('/'))
+        if rel.suffix in ('.html', '.htm'): return rel.with_suffix('.md')
+        return rel if rel.suffix == '.md' else rel.with_name(rel.name + '.md')
+    parts = [pkg_name] if mod_nm == pkg_name else mod_nm[len(pkg_name)+1:].split('.')
+    d = meta['dir'] if 'dir' in meta else api_dir
+    d = '' if d is None else str(d).strip('/')
+    return (Path(d, *parts) if d and d != '.' else Path(*parts)).with_suffix('.md')
 
 
 def py_page_specs(
@@ -316,6 +321,7 @@ def py_page_specs(
     docs_dir: str | Path = None, # Docs or notebooks directory to check for existing/covered pages
     excl: set | list = (), # Relative paths or directory names to exclude
     data: dict = None, # Optional parsed `pyproject.toml` mapping
+    api_dir: str = None, # Default directory for `.py` pages (`""` for root; defaults to `api-dir` config or `"api"`)
 ) -> tuple[list[tuple[str, Path, Path, dict]], dict[str, tuple[str, str]], dict[str, str]]: # `(specs, mod_pages, mod_urls)`
     "Discover uncovered and covered `.py` modules and their page frontmatter via AST without importing package code."
     root = Path(root).expanduser().resolve()
@@ -333,6 +339,7 @@ def py_page_specs(
     covered, existing = _covered_mods(ddir, set(cands))
     existing_stems = {(p.parent, page_nm(p)) for p in existing if p.suffix in ('.md', '.qmd', '.ipynb')}
     skills = {v.split(':')[0] for v in (nested_idx(data, 'project', 'entry-points', 'pyskills') or {}).values()}
+    if api_dir is None: api_dir = read_ship_cfg(root, data)[0].get('api_dir', 'api')
     found = []
     for m in cands:
         if m in covered or (m in skills and m != pkg_name): continue
@@ -343,18 +350,18 @@ def py_page_specs(
             meta = _publish_meta(src)
         except Exception: continue
         if meta is None: continue
-        rel_parts = [pkg_name] if m == pkg_name else m[len(pkg_name)+1:].split('.')
-        rel_md = Path('api', *rel_parts).with_suffix('.md')
-        if (rel_md.parent, rel_md.stem) in existing_stems: continue
-        if 'api' in excl or rel_md.as_posix() in excl: continue
+        rel_md = _py_rel_md(pkg_name, m, meta, api_dir)
+        if (rel_md.parent, page_nm(rel_md)) in existing_stems: continue
+        if any(part in excl for part in rel_md.parts[:-1]) or rel_md.as_posix() in excl: continue
         fm, _ = _py_page_meta(m, py, src, meta)
         found.append((m, py, rel_md, meta, fm))
-    found.sort(key=lambda t: (_py_order(t[3]), t[0]))
+    found.sort(key=lambda t: (_order_tuple(t[3].get('order'), float('inf')), t[0]))
     specs, pages, urls = [], {}, {}
     for m, py, rel_md, _, fm in found:
         specs.append((m, py, rel_md, fm))
-        pages[m] = (rel_md.with_suffix('.html').as_posix(), py.relative_to(root).as_posix())
-        urls[m] = rel_md.as_posix()
+        dest_stem = page_nm(rel_md)
+        pages[m] = ((rel_md.parent/f'{dest_stem}.html').as_posix(), py.relative_to(root).as_posix())
+        urls[m] = (rel_md.parent/f'{dest_stem}.md').as_posix()
     for m, rel in covered.items():
         if rel.as_posix() in excl: continue
         py = _mod_src(pkg_path, pkg_name, m)

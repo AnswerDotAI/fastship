@@ -19,7 +19,7 @@ from fastcore.pyparse import parse_py_file
 from fastcore.script import call_parse
 from pyskills.core import _first_para, _fmt_sect, _mod_docstr, norm_docs
 
-from .config import _index_mdoc, docs_base_url, get_config, nbpath2html, page_nm, read_ship_cfg, ship_src_dir
+from .config import _index_mdoc, _parse_order, docs_base_url, get_config, nbpath2html, page_nm, read_ship_cfg, ship_src_dir
 from .doclinks import _RE_SRC_NB, write_pkg_docs
 from .pydocs import py_frontmatter
 
@@ -39,11 +39,9 @@ def _stem_title(p: Path) -> str:
     return nm.replace('_', ' ').replace('-', ' ').title()
 
 
-def _meta_tuple(meta: dict, title_default: str, has_body: bool) -> tuple[str, str, float, bool]:
-    o = meta.get('order')
-    try: order = float('inf') if o is None or isinstance(o, bool) else float(o)
-    except (TypeError, ValueError): order = float('inf')
-    return str(meta.get('title') or title_default), str(meta.get('description') or ''), order, has_body
+def _meta_tuple(meta: dict, title_default: str, has_body: bool) -> tuple[str, str, float | tuple, bool]:
+    o = _parse_order(meta.get('order'))
+    return str(meta.get('title') or title_default), str(meta.get('description') or ''), float('inf') if o is None else o, has_body
 
 
 def _md_meta(text: str, title_default: str = '') -> tuple[str, str, float, bool]:
@@ -54,7 +52,7 @@ def _md_meta(text: str, title_default: str = '') -> tuple[str, str, float, bool]
 
 def doc_meta(
     path: str | Path, # Path to `.ipynb`, `.qmd`, `.md`, or `.py`
-) -> tuple[str, str, float, bool]: # `(title, desc, order, has_body)`
+) -> tuple[str, str, float | tuple, bool]: # `(title, desc, order, has_body)`
     "Extract `(title, desc, order, has_body)` from frontmatter, notebook headers, or Python docstrings."
     p = Path(path)
     if p.suffix == '.py':

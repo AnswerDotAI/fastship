@@ -43,7 +43,7 @@ from datetime import datetime, timezone
 from email.utils import format_datetime
 from mdhtml.md2html import page as html_page
 from pagefind.index import PagefindIndex,IndexConfig
-from .config import (CFG_FILE, PYPROJ, SHIP_KEYS, is_uv_workspace, page_nm, snake_keys, parse_ship_cfg,
+from .config import (CFG_FILE, PYPROJ, SHIP_KEYS, _order_tuple, is_uv_workspace, page_nm, snake_keys, parse_ship_cfg,
     read_ship_cfg, ship_src_dir, find_pkg_path, project_defaults, repo_blob_base)
 from .core import *
 from .pages import *
@@ -121,10 +121,7 @@ class Section:
 
 
 # %% #ef6efb8c
-def _order_key(o):
-    v = o.order
-    if v is None: return (999, '')
-    return v if isinstance(v, tuple) else (v, '')
+def _order_key(o): return _order_tuple(o.order)
 
 def _key(o): return (getattr(o,'nm',None)!='index', _order_key(o), o.title)
 
@@ -318,10 +315,10 @@ def _synth_proj_pages(proj, r, pages, settings, md=None):
     if any(str(Path(p.rel).parent) == 'api' for p in pages) and not any(p.rel.startswith('api/index.') for p in pages):
         pages.append(Page('api/index.md', '---\ntitle: API\norder: 900\n---\n'))
 
-def _proj_specs(proj, pkg_path, docs_dir, excl, data):
+def _proj_specs(proj, pkg_path, docs_dir, excl, data, api_dir=None):
     from fastship.llms import _nb_mod_urls
     from fastship.pydocs import py_page_specs
-    specs, mod_pages, py_urls = py_page_specs(proj, pkg_path, docs_dir=docs_dir, excl=excl, data=data) if pkg_path else ([], {}, {})
+    specs, mod_pages, py_urls = py_page_specs(proj, pkg_path, docs_dir=docs_dir, excl=excl, data=data, api_dir=api_dir) if pkg_path else ([], {}, {})
     nb_urls = _nb_mod_urls(pkg_path, docs_dir) if pkg_path and docs_dir else {}
     return specs, mod_pages, {**nb_urls, **py_urls}
 
@@ -330,7 +327,7 @@ def discover_project_pages(proj, docs_dir=None, pkg_path=None, excl=None, data=N
     proj = Path(proj).expanduser().resolve()
     ddir = Path(docs_dir).expanduser().resolve() if docs_dir else None
     pages = discover_pages(ddir, exclude=excl) if (ddir and ddir.is_dir()) else L()
-    specs, _, mod_urls = _proj_specs(proj, pkg_path, ddir, excl, data)
+    specs, _, mod_urls = _proj_specs(proj, pkg_path, ddir, excl, data, (settings or {}).get('api_dir'))
     for _, _, rel_md, fm in specs: pages.append(Page(rel_md.as_posix(), 'body', meta=snake_keys(fm)))
     _synth_proj_pages(proj, proj, pages, settings or {})
     return pages, mod_urls
@@ -358,7 +355,7 @@ def read(src:_SiteSource, cls=Site, nbproc=None, mdproc=None, scripts=True, n_wo
         from fastship.doclinks import DocLookup, mod_syms
         from fastship.llms import _page_llms
         from fastship.pydocs import mod_page
-        specs, mod_pages, mod_urls = _proj_specs(proj, pkg_path, docs_dir, excl, data)
+        specs, mod_pages, mod_urls = _proj_specs(proj, pkg_path, docs_dir, excl, data, settings.get('api_dir'))
         pkg_nm = pkg_path.name if pkg_path else None
         libs = _local_libs(data, pkg_nm)
         extra = mod_syms(mod_pages) if mod_pages else None

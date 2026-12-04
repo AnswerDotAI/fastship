@@ -37,7 +37,7 @@ from aidialog.dialog import Dialog, Message
 from aidialog.ipynb import unhome_atts
 from execnb.shell import CaptureShell
 from mdhtml import rewrite
-from .config import CFG_FILE, page_nm, _RE_PREFIX as _re_prefix
+from .config import CFG_FILE, page_nm, _RE_PREFIX as _re_prefix, _parse_order
 from .core import dlg2md, msg2md, snake_keys, dashes
 
 # %% #e1d3e136
@@ -68,7 +68,7 @@ class Page:
         m = _re_h1.match(frontmatter(self.text)[1])
         return dashes(m[1]) if m else self.nm
     @property
-    def order(self): return self.meta['order'] if self.meta.get('order') is not None else _prefix_order(self.rel)
+    def order(self): return _parse_order(self.meta['order']) if self.meta.get('order') is not None else _prefix_order(self.rel)
     @property
     def is_meta_index(self):
         "Is this a non-root directory `index` page containing only frontmatter metadata?"

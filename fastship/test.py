@@ -309,7 +309,7 @@ def run_py_mod(
             steps = [s for s in py_steps(src, ns=mod.__dict__, pkg=pkg)
                 if should_run_step(s, default_eval, skip_flags or (), force_flags or ())]
             if not steps: return True, time.monotonic() - t0, ""
-            k = CaptureShell(fn, timeout=timeout, use_ipython=False)
+            k = CaptureShell(root, timeout=timeout, use_ipython=False)
             k.user_module = mod
             k.user_ns = k.user_global_ns = mod.__dict__
             before = asyncio.all_tasks(k.loop)
