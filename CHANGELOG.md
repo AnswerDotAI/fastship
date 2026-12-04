@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.28
+
+### New Features
+
+- Support `api_dir`, per-module dir/path placement, alphanumeric frontmatter order, and root CaptureShell for py modules ([#69](https://github.com/AnswerDotAI/fastship/issues/69))
+
+
 ## 0.1.27
 
 ### New Features
