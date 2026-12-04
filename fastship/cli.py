@@ -32,8 +32,8 @@ def ship_docs(
     strict:bool=False,            # Exit non-zero if any document links are unresolved
 ):
     "Build a documentation website or standalone site and report unresolved links."
-    from .site import _SiteSource
-    src = _SiteSource(path)
+    from .site import SiteSource
+    src = SiteSource(path)
     out = src.output(output)
     with working_directory(src.work_dir):
         for cmd in listify(src.ship.get('pre_docs')): subprocess.run(cmd, shell=True, check=True)
@@ -125,8 +125,8 @@ def ship_preview(
     no_browser:bool=False, # Do not open a browser
 ):
     "Build and preview a documentation website or standalone site."
-    from .site import _SiteSource
-    src = _SiteSource(path)
+    from .site import SiteSource
+    src = SiteSource(path)
     out = src.output(output)
     serve_preview(src.work_dir, out, ['ship-docs', str(src.root), '--output', str(out)],
         port=port, host=host, no_browser=no_browser)
@@ -226,12 +226,15 @@ def watch_export(
     force:bool=False,   # Override configured `ship_path` / `lib_path`
 ):
     "Watch notebooks in `ship_dir` and re-export the changed module on save."
-    from .export import _export_procs, nb_export
+    from .export import _default_lib_path, _export_procs, nb_export
     try: cfg = get_config()
     except FileNotFoundError: cfg = None
-    src = (Path(ship_dir) if ship_dir else (cfg.ship_path if cfg and cfg.ship_path else Path('.'))).expanduser().resolve()
-    dst = (Path(lib) if lib else (cfg.lib_path if cfg else Path('.'))).expanduser().resolve()
-    if cfg and cfg.ship_path and (src != cfg.ship_path.resolve() or dst != cfg.lib_path.resolve()) and not force:
+    if cfg and not (cfg.pyproject or cfg.ship_file): cfg = None
+    dflt_src = (cfg.ship_path if cfg and cfg.ship_path else Path('.')).resolve()
+    dflt_dst = Path(_default_lib_path(cfg) if cfg else '.').resolve()
+    src = Path(ship_dir).expanduser().resolve() if ship_dir else dflt_src
+    dst = Path(lib).expanduser().resolve() if lib else dflt_dst
+    if cfg and cfg.ship_path and (src != dflt_src or dst != dflt_dst) and not force:
         raise ValueError("In fastship project. Use --force to override config.")
     proc_objs = _export_procs(cfg=cfg)
     def _save(p):

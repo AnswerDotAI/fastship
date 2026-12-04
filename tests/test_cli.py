@@ -6,7 +6,7 @@ from watchdog.events import FileModifiedEvent, FileMovedEvent, DirModifiedEvent,
 from fastship.cli import ship_docs, _rebuild, preview_change, _watch_changes
 from fastship.config import SHIP_KEYS, read_ship_cfg
 from fastship.pydocs import py_page_specs
-from fastship.site import PAGE_KEYS, SITE_KEYS, Site, _SiteSource, discover_project_pages, unknown_keys
+from fastship.site import PAGE_KEYS, SITE_KEYS, Site, SiteSource, discover_project_pages, unknown_keys
 from fastship.test import run_py_mod
 
 
@@ -68,7 +68,7 @@ def test_output_guard_protects_package_and_project_root():
         pkg = proj/'demo'
         pkg.mkdir()
         (pkg/'__init__.py').write_text('"""Demo."""\n# - order: 1\ndef hi(): return 1\n')
-        src = _SiteSource(proj)
+        src = SiteSource(proj)
         for dest in (proj, proj.parent, pkg, pkg/'sub'):
             with expect_fail(ValueError, contains='sources'): src.output(dest)
         assert src.output() == proj/'_docs'

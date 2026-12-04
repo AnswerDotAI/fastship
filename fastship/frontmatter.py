@@ -8,11 +8,8 @@ Docs: https://ship.fast.ai/api/frontmatter.md"""
 __all__ = ['extract_nb_frontmatter', 'FrontmatterProc']
 
 # %% #2398f5ef-06d3-4890-8a54-7cf4f81f3894
-from fastcore.utils import *
 from .process import *
-
 from fastcore.nbio import *
-from fastcore.imports import *
 
 # %% #1b5d9d32
 def extract_nb_frontmatter(
@@ -22,11 +19,10 @@ def extract_nb_frontmatter(
     "Extract combined YAML and Markdown frontmatter from `nb`, optionally clearing consumed cells."
     fm = dict(getattr(nb, 'frontmatter_', None) or {})
     for i, cell in enumerate(nb.cells):
-        s = cell.get('source')
-        if not s: continue
-        if cell.cell_type=='raw' or (cell.cell_type=='markdown' and i==0 and s.lstrip().startswith('---')):
-            d = cell_frontmatter(s)
-        elif cell.cell_type=='markdown' and 'title' not in fm: d = md_frontmatter(s)
+        if not (s := cell.get('source')): continue
+        ct = cell.cell_type
+        if ct=='raw' or (ct=='markdown' and i==0 and s.lstrip().startswith('---')): d = cell_frontmatter(s)
+        elif ct=='markdown' and 'title' not in fm: d = md_frontmatter(s)
         else: continue
         if d:
             fm.update(d)

@@ -30,7 +30,7 @@ def read_nb_from_git(
 )->AttrDict: # The notebook; empty if `path` doesn't exist at `ref`
     "Read notebook from git ref (e.g. HEAD) at path, or working dir if ref is None"
     path = Path(path)
-    if path.is_absolute(): path = path.relative_to(g.top())
+    if path.is_absolute(): path = path.resolve().relative_to(Path(g.top()).resolve())
     if ref is None: return read_nb(g.top()/path)
     try: raw = g.show(f'{ref}:{path}', raise_exc=True)
     except CalledProcessError as e:
@@ -97,8 +97,7 @@ def _cell_changes(
 @delegates(_cell_changes)
 def changed_cells(nb_path, **kwargs):
     "Return set of cell IDs for changed/added/deleted cells between two refs"
-    def f(cid,o,n): return cid
-    return set(_cell_changes(nb_path, f, **kwargs).keys())
+    return set(_cell_changes(nb_path, noop, **kwargs))
 
 # %% #38216afa
 @delegates(_cell_changes)
@@ -124,8 +123,7 @@ def _diff_order(old, new):
 # %% #eb3fc128
 def _out_lines(c):
     "Stored outputs of cell `c` rendered as text, capped at `OUT_MAXLEN` chars, each line prefixed `| `"
-    r = truncate(render_text(c.get('outputs', [])), OUT_MAXLEN)
-    return [f'| {l}' for l in r.splitlines()]
+    return [f'| {l}' for l in truncate(render_text(c.get('outputs', [])), OUT_MAXLEN).splitlines()]
 
 def render_diff(
     old, # `{id: cell}` for the old version of the notebook
@@ -139,24 +137,21 @@ def render_diff(
     "Render cell-level changes between two notebooks as truncated unified diffs, with context cells and outputs"
     order = _diff_order(old, new)
     def _key(cid, d): return (_src(d[cid]), d[cid].directives) if cid in d else None
-    def _changed(cid): return _key(cid, old)!=_key(cid, new)
-    show = {j for i,cid in enumerate(order) if _changed(cid) for j in range(i-context, i+context+1)}
-    res,prev = [],-1
-    for i,cid in enumerate(order):
-        if i not in show: continue
-        if 0<=prev<i-1: res.append(render_line(f'## … {i-prev-1} cells', maxlen, color))
-        prev = i
-        c = new.get(cid) or old[cid]
-        if not _changed(cid):
-            lines = [render_line(l, maxlen, color) for l in [f'## {cid}{_dtag(c)}:'] + [' '+l for l in _src(c).splitlines()]]
-        else:
-            o,n = (_src(old[cid]) if cid in old else ''), (_src(new[cid]) if cid in new else '')
-            kind = 'modified' if cid in old and cid in new else 'added' if cid in new else 'deleted'
-            lines = [render_line(f'## {kind} {cid}{_dtag(c)}:', maxlen, color)]
-            source = render_source_diff(o, n, maxlen=maxlen, color=color, context=line_context, final_newline=False)
-            if source: lines.append(source)
-            if show_out and cid in new: lines += [render_line(l, maxlen, color) for l in _out_lines(new[cid])]
-        res.append('\n'.join(lines))
+    changed = {i for i,cid in enumerate(order) if _key(cid, old)!=_key(cid, new)}
+    res = []
+    for lo,hi,gap in context_ranges(order, changed, context, gaps=True):
+        if gap: res.append(render_line(f'## … {gap} cells', maxlen, color))
+        for i,cid in enumerate(order[lo:hi], lo):
+            c = new.get(cid) or old[cid]
+            if i not in changed:
+                lines = [render_line(l, maxlen, color) for l in [f'## {cid}{_dtag(c)}:'] + [' '+l for l in _src(c).splitlines()]]
+            else:
+                o,n = (_src(old[cid]) if cid in old else ''), (_src(new[cid]) if cid in new else '')
+                kind = 'modified' if cid in old and cid in new else 'added' if cid in new else 'deleted'
+                lines = [render_line(f'## {kind} {cid}{_dtag(c)}:', maxlen, color)]
+                if src := render_source_diff(o, n, maxlen=maxlen, color=color, context=line_context, final_newline=False): lines.append(src)
+                if show_out and cid in new: lines += [render_line(l, maxlen, color) for l in _out_lines(new[cid])]
+            res.append('\n'.join(lines))
     return '\n\n'.join(res)
 
 # %% #7f90d675
@@ -177,9 +172,7 @@ def nb_diff(
 # %% #ab9f0b26
 def _file_cells(path):
     "`{id: cell}` from an ipynb file; `{}` when missing or empty (e.g. `/dev/null`)"
-    p = Path(path)
-    if not p.exists() or not p.stat().st_size: return {}
-    return _srcdict(read_nb(p))
+    return _srcdict(read_nb(p)) if (p := Path(path)).exists() and p.stat().st_size else {}
 
 _pos = Annotated[str, {'opt':False, 'nargs':'?'}]  # optional positional CLI arg, as git passes them
 
@@ -204,13 +197,8 @@ def ship_diff_driver(
     color = sys.stdout.isatty() or os.environ.get('GIT_PAGER_IN_USE')=='true'
     if Path(path).suffix=='.ipynb':
         res = render_diff(_file_cells(old_file), _file_cells(new_file), maxlen=maxlen, color=color,
-                          context=context, line_context=line_context, show_out=show_out)
-    else:
-        old,new = Path(old_file).read_bytes(),Path(new_file).read_bytes()
-        res = 'Binary files differ' if old!=new else ''
-        if b'\0' not in old and b'\0' not in new:
-            try: res = render_source_diff(old.decode('utf-8'), new.decode('utf-8'), maxlen=maxlen, color=color, context=line_context)
-            except UnicodeDecodeError: pass
+            context=context, line_context=line_context, show_out=show_out)
+    else: res = render_file_diff(old_file, new_file, maxlen=maxlen, color=color, context=line_context)
     meta = []
     if rename_to: meta.append(f'rename to {rename_to}')
     if old_mode and new_mode and old_mode!=new_mode: meta.append(f'mode {old_mode} -> {new_mode}')

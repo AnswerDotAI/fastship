@@ -33,23 +33,25 @@ from mdhtml.md2html import ANSWERUI_CSS, _code_wrap, mdhtml2dom
 # %% #025e3318
 _HERE = importlib.resources.files('fastship')
 ASSETDIR = '_fastship'
-ASSETS = {f'{ASSETDIR}/fastship.css': (_HERE/'fastship.css').read_text(encoding='utf-8'),
-          f'{ASSETDIR}/fastship.js':  (_HERE/'fastship.js').read_text(encoding='utf-8')}
+ASSETS = {f'{ASSETDIR}/{f}': (_HERE/f).read_text(encoding='utf-8') for f in ('fastship.css', 'fastship.js')}
 
 
 # %% #cdb90c9f
 ICONS = {p.name[:-4]: Safe(p.read_text(encoding='utf-8').strip()) for p in sorted((_HERE/'icons').iterdir(), key=lambda o: o.name) if p.name.endswith('.svg')}
 
 # %% #03b5b6d0
-def code_wrap(html:str,        # The highlighted block
-              lang:str,        # Its language, or None for a bare fence
-              text:str,        # Its source, unescaped
-              highlight=None): # Optional `(text, lang) -> inner_html | None` highlighter
+def code_wrap(
+    html:str,        # The highlighted block
+    lang:str,        # Its language, or None for a bare fence
+    text:str,        # Its source, unescaped
+    highlight=None   # Optional `(text, lang) -> inner_html | None` highlighter
+):
     "Add a copy button to code blocks, preserving Mermaid rendering"
     if lang=='mermaid': return _code_wrap(html, lang, text)
     if highlight and (inner := highlight(text, lang)) is not None:
         html = re.sub(r'(<code\b[^>]*>).*?(</code>)', lambda m: m.group(1) + inner + m.group(2), html, count=1, flags=re.S)
-    return to_xml(Div(Safe(html), Button('Copy', cls='vm-copy', type='button'), cls='vm-code', data_lang=lang or None), indent=False)
+    btn = Button('Copy', cls='vm-copy', type='button')
+    return to_xml(Div(Safe(html), btn, cls='vm-code', data_lang=lang or None), indent=False)
 
 # %% #94405ae6
 def regex_highlighter(
@@ -57,7 +59,7 @@ def regex_highlighter(
 ):
     "Compile regex token rules per language into a `(text, lang) -> inner_html | None` highlighter"
     compiled = {k: (re.compile('|'.join(f'(?P<g{i}>{p})' for i, (p, _) in enumerate(rules))), [c for _, c in rules])
-                for k, rules in langs.items()}
+        for k, rules in langs.items() if rules}
     def _hl(text, lang):
         if not (spec := compiled.get(lang)): return None
         rx, cls = spec
@@ -93,7 +95,7 @@ def page_body(
     if isinstance(side, FT): panel = Details(Summary(side_label), side, open=True)
     elif isinstance(side, str) and '<li' in side:
         tree = mdhtml2dom(side)
-        tree.children[0].attrs['aria-label'] = side_label
+        if els := tree.element_children: els[0].attrs['aria-label'] = side_label
         panel = Details(Summary(side_label), Safe(tree.to_html()), open=True)
     else: panel = None
     acts = [a for a in _frags(actions) if a is not None]
@@ -101,16 +103,18 @@ def page_body(
     aside = Aside(panel, act_div, cls='page-side') if (panel or act_div) else None
     layout = 'page-layout custom-layout' if custom else ('page-layout full-layout' if full else 'page-layout')
     main = Main(*_frags(content), cls='custom' if custom else None, prose=not custom,
-                data_pagefind_ignore=None if discoverable else 'all')
+        data_pagefind_ignore=None if discoverable else 'all')
     return tuple(o for o in (_frag(header), Div(nav, aside, main, cls=layout), _frag(footer), PagefindModal()) if o is not None)
 
 # %% #8b4dbc2c
-def head_tags(dest:str,     # Output page path relative to the site root
-              rel,          # `relhref`, or anything that makes one address relative to another
-              css=None,     # The site's own stylesheets, after fastship's
-              js=None,      # The site's own module scripts, after fastship's
-              favicon=None, # The site's favicon icon path (relative to site root)
-              answerui=True):# Link the AnswerUI stylesheet?
+def head_tags(
+    dest:str,      # Output page path relative to the site root
+    rel,           # `relhref`, or anything that makes one address relative to another
+    css=None,      # The site's own stylesheets, after fastship's
+    js=None,       # The site's own module scripts, after fastship's
+    favicon=None,  # The site's favicon icon path (relative to site root)
+    answerui=True  # Link the AnswerUI stylesheet?
+):
     "Return stylesheet, script, and favicon `FT` elements for a page"
     pfc, pfj = rel(dest, 'pagefind/pagefind-component-ui.css'), rel(dest, 'pagefind/pagefind-component-ui.js')
     sheets = ([ANSWERUI_CSS] if answerui else []) + [rel(dest, f'{ASSETDIR}/fastship.css'), pfc, *(rel(dest, o) for o in listify(css))]
@@ -122,10 +126,7 @@ config.setAttribute("bundle-path", bundleUrl);
 document.body.prepend(config);
 await import(scriptUrl.href);
 """
-    return [
-        *(Link(rel='stylesheet', href=h) for h in sheets),
-        *([Link(rel='icon', href=rel(dest, favicon))] if favicon else ()),
-        Script(Safe(pf_init), type='module'),
-        Script(defer=True, src=rel(dest, f'{ASSETDIR}/fastship.js')),
-        *(Script(type='module', src=rel(dest, o)) for o in listify(js)),
-    ]
+    links = [Link(rel='stylesheet', href=h) for h in sheets] + ([Link(rel='icon', href=rel(dest, favicon))] if favicon else [])
+    scripts = [Script(Safe(pf_init), type='module'), Script(defer=True, src=rel(dest, f'{ASSETDIR}/fastship.js')),
+        *(Script(type='module', src=rel(dest, o)) for o in listify(js))]
+    return links + scripts

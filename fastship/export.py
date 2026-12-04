@@ -16,8 +16,6 @@ from .doclinks import _build_modidx, nbglob, nbglob_cli
 from fastcore.utils import *
 
 from fastcore.script import *
-from fastcore.basics import *
-from fastcore.imports import *
 from fastcore.meta import *
 
 # %% #a62f3967
@@ -32,13 +30,17 @@ class ExportModuleProc:
         self._exporti_(cell, exp_to)
         self.in_all.append(cell)
     def __call__(self, cell):
-        src = cell.source
-        if not src: return
-        if cell.cell_type=='markdown' and (src.startswith('# ') or {'export','exportd'}&set(cell.directives_)): self._exporti_(cell)
+        if cell.cell_type!='markdown' or not cell.source: return
+        if cell.source.startswith('# ') or {'export','exportd'}&set(cell.directives_): self._exporti_(cell)
     _exports_,_exportd_=_export_,_exporti_
 
-# %% #76717e36
-def _has_code_export(cells): return any(o.cell_type=='code' and 'exportd' not in o.directives_ for o in cells)
+# %% #6aae3ba5
+def _default_lib_path(cfg=None):
+    if cfg is None:
+        try: cfg = get_config()
+        except FileNotFoundError: return '.'
+    return cfg.lib_path if (cfg.pkg_path or cfg.ship.get('lib_path')) else '.'
+
 def _ensure_pkg_inits(py_file:Path, lib_path:Path) -> list[Path]:
     "Create missing `__init__.py` files from `py_file.parent` up to `lib_path` without touching version or prose."
     lib_path = Path(lib_path).resolve()
@@ -52,10 +54,11 @@ def _ensure_pkg_inits(py_file:Path, lib_path:Path) -> list[Path]:
         d = d.parent
     return created
 
+# %% #76717e36
+def _has_code_export(cells): return any(o.cell_type=='code' and 'exportd' not in o.directives_ for o in cells)
+
 def _nb_export(nbname, lib_path=None, procs=None, name=None, mod_maker=ModuleMaker, debug=False, solo_nb=False, owners=None):
-    if lib_path is None:
-        try: lib_path = get_config().lib_path
-        except FileNotFoundError: lib_path = '.'
+    if lib_path is None: lib_path = _default_lib_path()
     exp = ExportModuleProc()
     NBProcessor(nbname, [exp]+L(procs), debug=debug).process()
     if not _has_code_export(exp.cells): return []
@@ -69,9 +72,7 @@ def _nb_export(nbname, lib_path=None, procs=None, name=None, mod_maker=ModuleMak
         if py in owners: raise ValueError(f"Multiple notebooks export to `{py}`: `{owners[py]}` and `{nbname}`. Each module must have one owning notebook.")
         owners[py] = nbname
     mm.make(exp.cells, exp.in_all, lib_path=lib_path)
-    written = [mm.fname]
-    if not solo_nb: written.extend(_ensure_pkg_inits(mm.fname, lib_path))
-    return written
+    return [mm.fname] + ([] if solo_nb else _ensure_pkg_inits(mm.fname, lib_path))
 
 def nb_export(
     nbname:str,        # Filename of notebook
@@ -92,12 +93,14 @@ def nb_mdoc(nbname:str): # Filename of notebook
     NBProcessor(nbname, exp).process()
     return PrettyString(_retr_mdoc(exp.cells, nbname))
 
-# %% #c15f2b15
+# %% #a682eccc
 def _export_procs(procs:str='', cfg=None):
     procs_cfg = procs.split() if procs else (cfg.get('export_procs', []) if cfg else [])
     if isinstance(procs_cfg, str): procs_cfg = procs_cfg.split()
     return [import_obj(p) for p in procs_cfg] if procs_cfg else None
 
+# %% #c15f2b15
+# chkstyle: ignore
 @call_parse(pos=['path'])
 @delegates(nbglob_cli)
 def ship_export(

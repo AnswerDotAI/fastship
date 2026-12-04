@@ -25,9 +25,6 @@ from .pydocs import py_frontmatter
 
 __all__ = ['doc_meta', 'docs_tree', 'parse_skill', 'pkg_llms', 'project_llms', 'sync_pkg_docs', 'llms_cli']
 
-_DOC_EXTS = {'.ipynb', '.qmd', '.md'}
-
-
 """## Resolving project doc trees
 
 Extract `(title, description, order, has_body)` from `.ipynb`, `.qmd`, `.md`, and `.py` files and derive the LLM catalog from the single site reading order.
@@ -174,8 +171,8 @@ def docs_tree(
     if llms_extra is None: llms_extra = ship.get('llms_extra')
     excl = {str(x).strip('/').lower() for x in L(llms_exclude)}
     if pages is None:
-        from .site import _SiteSource, discover_project_pages
-        src = _SiteSource(root)
+        from .site import SiteSource, discover_project_pages
+        src = SiteSource(root)
         ddir = Path(docs_dir).expanduser().resolve() if docs_dir else ship_src_dir(root, ship)
         if src.proj:
             pages, d_urls = discover_project_pages(src.proj, docs_dir=ddir or src.docs, pkg_path=src.pkg, excl=ship.get('exclude'), data=src.data, settings=ship)

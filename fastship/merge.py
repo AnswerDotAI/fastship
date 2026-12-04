@@ -9,10 +9,6 @@ __all__ = ['conf_re', 'unpatch', 'ship_fix', 'ship_merge']
 
 # %% #f2c8f7ea
 from fastcore.utils import *
-from .config import *
-from .export import *
-from .sync import *
-
 from fastcore.nbio import *
 from fastcore.script import *
 from fastcore import shutil
@@ -22,7 +18,7 @@ from difflib import SequenceMatcher
 
 # %% #b496277c
 _BEG,_MID,_END = '<'*7,'='*7,'>'*7
-conf_re = re.compile(rf'^{_BEG}\s+(\S+)\n(.*?)^{_MID}\n(.*?)^{_END}\s+([\S ]+)\n', re.MULTILINE|re.DOTALL)
+conf_re = re.compile(rf'^{_BEG}\s+([\S ]+)\n(.*?)(?:^\|{{7}}[^\n]*\n.*?)?^{_MID}\n(.*?)^{_END}\s+([\S ]+)\n', re.MULTILINE|re.DOTALL)
 
 def _unpatch_f(before, cb1, cb2, c, r):
     if cb1 is not None and cb1 != cb2: raise Exception(f'Branch mismatch: {cb1}/{cb2}')
@@ -42,8 +38,7 @@ def unpatch(s:str):
 
 # %% #35ff58e3
 def _make_md(code): return [dict(source=f'`{code}`', cell_type="markdown", metadata={})]
-def _make_conflict(a,b, branch1, branch2):
-    return _make_md(f'{_BEG} {branch1}') + a+_make_md(_MID)+b + _make_md(f'{_END} {branch2}')
+def _make_conflict(a,b, branch1, branch2): return _make_md(f'{_BEG} {branch1}') + a + _make_md(_MID) + b + _make_md(f'{_END} {branch2}')
 
 def _merge_cells(a, b, brancha, branchb, theirs):
     def _k(cs): return [(c.cell_type,c.source) for c in cs]
@@ -77,9 +72,7 @@ def ship_fix(
     cells,conflict = _merge_cells(ac.cells, bc.cells, branch1, branch2, theirs=theirs)
     dest.cells = cells
     write_nb(dest, ifnone(outname, nbname))
-    if not noprint:
-        if conflict: print("One or more conflict remains in the notebook, please inspect manually.")
-        else: print("Successfully merged conflicts!")
+    if not noprint: print("One or more conflict remains in the notebook, please inspect manually." if conflict else "Successfully merged conflicts!")
     return conflict
 
 # %% #481a6bdf
@@ -90,23 +83,19 @@ def _git_branch_merge():
 # %% #801ba5a9
 def _git_rebase_head():
     for d in ('apply','merge'):
-        d = Path(f'.git/rebase-{d}')
-        if d.is_dir():
-            cmt = (d/'orig-head').read_text(encoding='utf-8')
-            msg = run(f'git show-branch --no-name {cmt}')
-            return f'{cmt[:7]} ({msg})'
+        if (p := Path(f'.git/rebase-{d}')).is_dir():
+            cmt = (p/'orig-head').read_text(encoding='utf-8').strip()
+            return f"{cmt[:7]} ({run(f'git show-branch --no-name {cmt}')})"
 
 # %% #a39cf098
 def _git_merge_file(base, ours, theirs):
     "`git merge-file` with expected labels depending on if a `merge` or `rebase` is in-progress"
     l_theirs = _git_rebase_head() or _git_branch_merge() or 'THEIRS'
-    cmd = f"git merge-file -L HEAD -L BASE -L '{l_theirs}' {ours} {base} {theirs}"
-    return subprocess.run(cmd, shell=True, capture_output=True, text=True)
+    return subprocess.run(['git', 'merge-file', '-L', 'HEAD', '-L', 'BASE', '-L', l_theirs, ours, base, theirs],
+        capture_output=True, text=True)
 
 # %% #40796199
 @call_parse
 def ship_merge(base:str, ours:str, theirs:str, path:str):
     "Git merge driver for notebooks"
-    if not _git_merge_file(base, ours, theirs).returncode: return
-    theirs = str2bool(os.environ.get('THEIRS', False))
-    return ship_fix.__wrapped__(ours, theirs=theirs)
+    if _git_merge_file(base, ours, theirs).returncode: return ship_fix(ours, theirs=str2bool(os.environ.get('THEIRS', False)))

@@ -33,7 +33,7 @@ from typing import Literal
 from urllib.parse import urlparse, urlsplit
 
 from fastcore.all import *  # Path, nested_idx, partial, run, repo_details, call_parse, CliError, write_if_changed
-from fastcore.nbio import read_nb
+from fastcore.nbio import is_export_call, read_nb
 from fastcore.project import *
 from fastcore.project import find_pkg_path as _fc_find_pkg_path
 from fastcore.pyparse import parse_py
@@ -629,11 +629,6 @@ def nbpath2docurl(nb_path: str | Path) -> str:
     except ValueError: return ""
     base = nbpath2html(rel).with_suffix("") if rel.suffix == ".ipynb" else rel.with_suffix("")
     return f"{cfg.doc_host.rstrip('/')}{cfg.doc_baseurl.rstrip('/')}/{base.as_posix()}.md"
-
-
-def is_export_call(src: str) -> bool:
-    "Return `True` when code cell source `src` contains a manual `nbdev_export()` or `ship_export()` call."
-    return bool(src) and ("nbdev_export" + "()" in src or "ship_export" + "()" in src)
 
 
 def _index_mdoc(idx) -> str:

@@ -1,6 +1,6 @@
 import os, re, shlex, subprocess, sys
 from fastcore.nbio import new_nb, write_nb
-from fastship.diff_core import render_source_diff
+from fastship.diff_core import render_file_diff, render_source_diff
 
 
 def test_long_line_changes():
@@ -27,10 +27,20 @@ def test_final_newline():
     assert 'old file' in render_source_diff('hello', 'hello\n')
 
 
+def test_render_file_diff(tmp_path):
+    a,b = tmp_path/'a',tmp_path/'b'
+    a.write_text('hello green\n')
+    b.write_text('hello blue\n')
+    assert '[-green-]{+blue+}' in render_file_diff(a, b)
+    for x,y,exp in ((b'\xff', b'\xff', ''), (b'\xff', b'\xfe', 'Binary files differ'), (b'a\x00b', b'a\x00c', 'Binary files differ')):
+        a.write_bytes(x)
+        b.write_bytes(y)
+        assert render_file_diff(a, b) == exp
+
+
 def test_git_driver(tmp_path):
     env = {**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
-    def git(*args):
-        return subprocess.run(['git', *args], cwd=tmp_path, env=env, capture_output=True, text=True, check=True).stdout
+    def git(*args): return subprocess.run(['git', *args], cwd=tmp_path, env=env, capture_output=True, text=True, check=True).stdout
     driver = tmp_path/'driver.py'
     driver.write_text('from fastship.diff import ship_diff_driver\nship_diff_driver()')
     git('init', '-q')

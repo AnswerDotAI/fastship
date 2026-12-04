@@ -3,7 +3,7 @@
 from fastcore.diff import MIN_RATIO, diff_lines
 from fastcore.utils import *
 
-__all__ = ['MAXLEN', 'truncate', 'render_line', 'render_source_diff']
+__all__ = ['MAXLEN', 'truncate', 'render_line', 'render_source_diff', 'render_file_diff']
 
 MAXLEN = 180 # Most visible characters per displayed line; 0 means unlimited
 _dcolors = {'## …':'\x1b[34m', '# ':'\x1b[1;7m', '#':'\x1b[1m', '-':'\x1b[31m', '+':'\x1b[32m', '@':'\x1b[36m'}
@@ -84,3 +84,18 @@ def render_source_diff(
         for name,text in (('old',old_source), ('new',new_source)):
             if text and not text.endswith('\n'): res.append(render_line(fr'\ No newline at end of {name} file', maxlen, color))
     return '\n'.join(res)
+
+
+def render_file_diff(
+    old_file, # Path to original file (or `/dev/null`)
+    new_file, # Path to new file (or `/dev/null`)
+    maxlen=MAXLEN, # Maximum visible length; 0 means unlimited
+    color=False, # Add ANSI colors instead of [-removed-]/{+added+} markers?
+    context=3 # Unchanged lines shown either side of a change
+):
+    "Render diff between two files, skipping identical content and reporting binary files."
+    old,new = Path(old_file).read_bytes(),Path(new_file).read_bytes()
+    if old==new: return ''
+    if b'\0' in old or b'\0' in new: return 'Binary files differ'
+    try: return render_source_diff(old.decode('utf-8'), new.decode('utf-8'), maxlen=maxlen, color=color, context=context)
+    except UnicodeDecodeError: return 'Binary files differ'
