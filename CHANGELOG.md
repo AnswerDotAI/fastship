@@ -2,11 +2,18 @@
 
 <!-- do not remove -->
 
+## 0.1.31
+
+### New Features
+
+- Skip gitignored files in `_stage_artifacts` and extract Site.`sidebar_items` property ([#73](https://github.com/AnswerDotAI/fastship/issues/73))
+
+
 ## 0.1.30
 
 ### Bug Fixes
 
-- Fix ModuleMaker.make_all dropping @app.patch routes from __all__ ([#72](https://github.com/AnswerDotAI/fastship/pull/72)), thanks to [@jph00](https://github.com/jph00)
+- Fix ModuleMaker.`make_all` dropping @app.patch routes from `__all__` ([#72](https://github.com/AnswerDotAI/fastship/pull/72)), thanks to [@jph00](https://github.com/jph00)
 
 
 ## 0.1.29
