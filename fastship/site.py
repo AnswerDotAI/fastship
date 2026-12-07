@@ -249,6 +249,13 @@ def _navli(o, page, expanded):
 
 def _navlist(items, page, expanded=False): return [_navli(o, page, expanded) for o in items]
 
+@patch(as_prop=True)
+def sidebar_items(self:Site):
+    "Visible sidebar items in reading order, from `sidebar_links` or the document tree."
+    links = self.settings.get('sidebar_links')
+    items = resolve_nav(self.pages, links, site=self)
+    return items if links is None else self.visible_links(items)
+
 @patch
 def navigation(
     self:Site,
@@ -256,8 +263,7 @@ def navigation(
 ):
     "The sidebar as a `Nav` `FT`: `sidebar_links` when set, otherwise the derived document tree, or `None`"
     if not self.opts(page).sidebar: return None
-    items = resolve_nav(self.pages, self.settings.get('sidebar_links'), site=self)
-    if self.settings.get('sidebar_links') is not None: items = self.visible_links(items)
+    items = self.sidebar_items
     return Nav(Ul(*_navlist(items, page, expanded=True)), aria_label='Site') if items else None
 
 # %% #18cc793d

@@ -153,10 +153,12 @@ def _refresh_artifacts(cfg) -> list[Path]:
 
 def _stage_artifacts(root: Path, paths: list[Path]):
     root = root.resolve()
-    rels = list(dict.fromkeys(str(p.resolve().relative_to(root)) for p in paths if p and p.resolve().is_relative_to(root)))
+    rels = list(dict.fromkeys(p.resolve().relative_to(root).as_posix() for p in paths if p and p.resolve().is_relative_to(root)))
     if not rels: return None, []
     g = Git(root, raise_exc=True)
-    g.add("-A", "--", *rels)
+    ign = set(g.check_ignore("--", *rels, ok_exit=(0, 1)).splitlines())
+    rels = [r for r in rels if r not in ign]
+    if rels: g.add("-A", "--", *rels)
     return g, rels
 
 

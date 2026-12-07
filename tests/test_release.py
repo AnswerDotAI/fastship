@@ -1,4 +1,4 @@
-import fastship.config as cfgmod
+import fastship.config as cfgmod, fastship.release as relmod
 from fastgit import Git
 
 
@@ -33,3 +33,18 @@ def test_branch_uses_default_not_current_branch(tmp_path):
     g.symbolic_ref("refs/remotes/origin/HEAD", "refs/remotes/origin/master")
     assert cfgmod.branch(path=tmp_path) == "master"
     assert cfgmod.branch({"branch": "release"}, path=tmp_path) == "release"
+
+
+def test_stage_artifacts_skips_gitignored(tmp_path):
+    g = Git(tmp_path, raise_exc=True)
+    g.init("-b", "main")
+    (tmp_path/".gitignore").write_text("pkg/ignored.py\n")
+    pkg = tmp_path/"pkg"
+    pkg.mkdir()
+    kept, ign = pkg/"kept.py", pkg/"ignored.py"
+    kept.write_text("x = 1\n")
+    ign.write_text("y = 2\n")
+    _, rels = relmod._stage_artifacts(tmp_path, [kept, ign])
+    assert rels == ["pkg/kept.py"]
+    assert g.diff("--cached", "--name-only").splitlines() == ["pkg/kept.py"]
+    assert relmod._stage_artifacts(tmp_path, [ign])[1] == []
