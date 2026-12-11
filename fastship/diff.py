@@ -120,11 +120,18 @@ def _diff_order(old, new):
         res.insert(res.index(pred)+1 if pred else 0, cid)
     return res
 
-# %% #eb3fc128
-def _out_lines(c):
-    "Stored outputs of cell `c` rendered as text, capped at `OUT_MAXLEN` chars, each line prefixed `| `"
-    return [f'| {l}' for l in truncate(render_text(c.get('outputs', [])), OUT_MAXLEN).splitlines()]
+# %% #dff564d0
+def _changed_cell(cid, old, new, line, diff, show_out):
+    kind = 'added' if old is None else 'deleted' if new is None else 'modified'
+    lines = [line(f'## {kind} {cid}{_dtag(new if new is not None else old)}:')]
+    if src := diff(_src(old) if old is not None else '', _src(new) if new is not None else ''): lines.append(src)
+    if show_out and new is not None:
+        output = truncate(render_text(new.get('outputs', [])), OUT_MAXLEN)
+        lines.extend(line('| '+s) for s in output.splitlines())
+    return '\n'.join(lines)
 
+
+# %% #eb3fc128
 def render_diff(
     old, # `{id: cell}` for the old version of the notebook
     new, # `{id: cell}` for the new version
@@ -136,22 +143,19 @@ def render_diff(
 ): # One section per shown cell, in notebook order
     "Render cell-level changes between two notebooks as truncated unified diffs, with context cells and outputs"
     order = _diff_order(old, new)
-    def _key(cid, d): return (_src(d[cid]), d[cid].directives) if cid in d else None
-    changed = {i for i,cid in enumerate(order) if _key(cid, old)!=_key(cid, new)}
+    def key(c): return (_src(c), c.directives) if c is not None else None
+    changed = {i for i,cid in enumerate(order) if key(old.get(cid)) != key(new.get(cid))}
+    line = partial(render_line, maxlen=maxlen, color=color)
+    diff = partial(render_source_diff, maxlen=maxlen, color=color, context=line_context, final_newline=False)
     res = []
     for lo,hi,gap in context_ranges(order, changed, context, gaps=True):
-        if gap: res.append(render_line(f'## … {gap} cells', maxlen, color))
+        if gap: res.append(line(f'## … {gap} cells'))
         for i,cid in enumerate(order[lo:hi], lo):
-            c = new.get(cid) or old[cid]
-            if i not in changed:
-                lines = [render_line(l, maxlen, color) for l in [f'## {cid}{_dtag(c)}:'] + [' '+l for l in _src(c).splitlines()]]
+            if i in changed: section = _changed_cell(cid, old.get(cid), new.get(cid), line, diff, show_out)
             else:
-                o,n = (_src(old[cid]) if cid in old else ''), (_src(new[cid]) if cid in new else '')
-                kind = 'modified' if cid in old and cid in new else 'added' if cid in new else 'deleted'
-                lines = [render_line(f'## {kind} {cid}{_dtag(c)}:', maxlen, color)]
-                if src := render_source_diff(o, n, maxlen=maxlen, color=color, context=line_context, final_newline=False): lines.append(src)
-                if show_out and cid in new: lines += [render_line(l, maxlen, color) for l in _out_lines(new[cid])]
-            res.append('\n'.join(lines))
+                c = new[cid]
+                section = '\n'.join([line(f'## {cid}{_dtag(c)}:'), *(line(' '+s) for s in _src(c).splitlines())])
+            res.append(section)
     return '\n\n'.join(res)
 
 # %% #7f90d675

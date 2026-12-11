@@ -103,6 +103,7 @@ def _href_entry(text: str, href: str, desc: str, url2mod: dict, url_fn):
     return url2mod[url] if url in url2mod else (text, url, desc)
 
 
+# chkstyle: ignore
 def _nav_to_tree(items: list[dict], url2mod: dict, excl: set[str], url_fn) -> tuple[list, dict]:
     top, subs = [], {}
     for it in items:
@@ -232,7 +233,7 @@ def pkg_llms(
     docs: dict = None, # Resolved project docs catalog (used as final when passed; else falls back to `skill.py` + autodiscovery)
     summary: str = '', # Fallback summary when `skill.py` is absent
     body: str = '', # Fallback body (e.g. exported index markdown) when `skill.py` is absent
-    ) -> tuple[str, dict[str, str]]: # `(llms_txt, {companion_filename: content})`
+) -> tuple[str, dict[str, str]]: # `(llms_txt, {companion_filename: content})`
     "Build `llms.txt` and pure-docstring companion files from `path/skill.py` (or `summary`/`body` fallback) without importing it."
     pkg_dir = Path(path).expanduser().resolve()
     sk_path = pkg_dir/'skill.py'

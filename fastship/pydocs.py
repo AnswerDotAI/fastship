@@ -169,6 +169,20 @@ def _cls_members(cls) -> list:
 def _member_name(m) -> str | None: return getattr(m, '__name__', None) or getattr(getattr(m, 'fget', None), '__name__', None)
 
 
+def _doc_items(mod, src=None):
+    "Yield (qualified name, object) in page order, or (None, markdown) for section text."
+    for kind, *item in mod_items(mod, _mod_names(mod), src=src):
+        if kind == 'md':
+            yield None, item[0]
+            continue
+        name, obj = item
+        if isinstance(obj, types.ModuleType) or not callable(obj) or _skip_sym(obj): continue
+        yield name, obj
+        if isinstance(obj, type):
+            for member in _cls_members(obj):
+                if mn := _member_name(member): yield f'{name}.{mn}', member
+
+
 def _last_heading_level(txt: str) -> int | None:
     lvls = [len(m.group(1)) for b in md_blocks(txt) if b.kind == 'block' for l in b.lines if (m := _RE_ATX.match(l))]
     return lvls[-1] if lvls else None
@@ -186,18 +200,12 @@ def render_mod(
     if doc_txt := inspect.cleandoc(mod.__doc__ or '').strip():
         body = clean_doc_md(split_first_para(doc_txt)[1].strip() if skip_first else doc_txt)
         if body: parts.append(body)
-    for kind, *rest in mod_items(mod, _mod_names(mod), src=src):
-        if kind == 'md':
-            txt = clean_doc_md(rest[0])
+    for name, obj in _doc_items(mod, src):
+        if name is None:
+            txt = clean_doc_md(obj)
             if txt: parts.append(txt)
             if (hl := _last_heading_level(txt)) is not None: sym_level = max(level, min(6, hl + 1))
-        else:
-            _, obj = rest
-            if isinstance(obj, types.ModuleType) or not (isinstance(obj, type) or callable(obj)): continue
-            if s := _render_one(obj, sym_level, lookup=lookup): parts.append(s)
-            if isinstance(obj, type):
-                for m in _cls_members(obj):
-                    if s := _render_one(m, min(6, sym_level + 1), lookup=lookup): parts.append(s)
+        elif s := _render_one(obj, min(6, sym_level+1) if '.' in name else sym_level, lookup): parts.append(s)
     return '\n\n'.join(parts)
 
 
@@ -268,12 +276,12 @@ def _doc_files(docs_dir: Path | None) -> list[Path]:
     return globtastic(docs_dir, skip_folder_re=r'^[_.]', skip_file_re=r'^[_.]').map(Path)
 
 
-def _covered_mods(docs_dir: Path | None, mod_names: set[str]) -> tuple[dict[str, Path], set[Path]]:
-    covered, rels = {}, set()
+def _covered_mods(docs_dir: Path | None, mod_names: set[str]) -> tuple[dict[str, Path], set[tuple[Path, str]]]:
+    covered, existing_stems = {}, set()
     for p in _doc_files(docs_dir):
-        rel = p.relative_to(docs_dir)
-        rels.add(rel)
         if p.suffix not in ('.md', '.qmd', '.ipynb'): continue
+        rel = p.relative_to(docs_dir)
+        existing_stems.add((rel.parent, page_nm(rel)))
         txt = p.read_text(encoding='utf-8')
         if p.suffix == '.ipynb':
             if 'module:' not in txt: continue
@@ -285,7 +293,7 @@ def _covered_mods(docs_dir: Path | None, mod_names: set[str]) -> tuple[dict[str,
             try: meta, _ = frontmatter(txt)
             except Exception: meta = {}
         if (m := meta.get('module')) and m in mod_names: covered.setdefault(m, rel)
-    return covered, rels
+    return covered, existing_stems
 
 
 def _mod_src(pkg_path: Path, pkg_name: str, mod_nm: str) -> Path:
@@ -315,6 +323,20 @@ def _py_rel_md(pkg_name: str, mod_nm: str, meta: dict, api_dir: str) -> Path:
     return (Path(d, *parts) if d and d != '.' else Path(*parts)).with_suffix('.md')
 
 
+def _module_spec(m, pkg_path, api_dir, existing_stems, excl):
+    py = _mod_src(pkg_path, pkg_path.name, m)
+    if not py.is_file(): return
+    try:
+        src = py.read_text(encoding='utf-8')
+        meta = _publish_meta(src)
+    except Exception: return
+    if meta is None: return
+    rel = _py_rel_md(pkg_path.name, m, meta, api_dir)
+    if (rel.parent, page_nm(rel)) in existing_stems or rel.as_posix() in excl or excl.intersection(rel.parts[:-1]): return
+    fm, _ = _py_page_meta(m, py, src, meta)
+    return m, py, rel, fm
+
+
 def py_page_specs(
     root: str | Path, # Project root directory
     pkg_path: str | Path = None, # Package directory (inferred from `pyproject.toml` when omitted)
@@ -322,7 +344,7 @@ def py_page_specs(
     excl: set | list = (), # Relative paths or directory names to exclude
     data: dict = None, # Optional parsed `pyproject.toml` mapping
     api_dir: str = None, # Default directory for `.py` pages (`""` for root; defaults to `api-dir` config or `"api"`)
-) -> tuple[list[tuple[str, Path, Path, dict]], dict[str, tuple[str, str]], dict[str, str]]: # `(specs, mod_pages, mod_urls)`
+) -> tuple[list, dict, dict]: # `(specs, mod_pages, mod_urls)`, with `(module, py_path, md_path, frontmatter)` per spec
     "Discover uncovered and covered `.py` modules and their page frontmatter via AST without importing package code."
     root = Path(root).expanduser().resolve()
     if data is None: data = (root/'pyproject.toml').read_toml() if (root/'pyproject.toml').is_file() else {}
@@ -336,36 +358,17 @@ def py_page_specs(
     pkg_name = pkg_path.name
     _, submods = pkg_mods(pkg_path, pkg_name)
     cands = ([pkg_name] if has_public_api(pkg_path/'__init__.py') else []) + list(submods)
-    covered, existing = _covered_mods(ddir, set(cands))
-    existing_stems = {(p.parent, page_nm(p)) for p in existing if p.suffix in ('.md', '.qmd', '.ipynb')}
+    covered, existing_stems = _covered_mods(ddir, set(cands))
     skills = {v.split(':')[0] for v in (nested_idx(data, 'project', 'entry-points', 'pyskills') or {}).values()}
     if api_dir is None: api_dir = read_ship_cfg(root, data)[0].get('api_dir', 'api')
-    found = []
-    for m in cands:
-        if m in covered or (m in skills and m != pkg_name): continue
-        py = _mod_src(pkg_path, pkg_name, m)
-        if not py.is_file(): continue
-        try:
-            src = py.read_text(encoding='utf-8')
-            meta = _publish_meta(src)
-        except Exception: continue
-        if meta is None: continue
-        rel_md = _py_rel_md(pkg_name, m, meta, api_dir)
-        if (rel_md.parent, page_nm(rel_md)) in existing_stems: continue
-        if any(part in excl for part in rel_md.parts[:-1]) or rel_md.as_posix() in excl: continue
-        fm, _ = _py_page_meta(m, py, src, meta)
-        found.append((m, py, rel_md, meta, fm))
-    found.sort(key=lambda t: (_order_tuple(t[3].get('order'), float('inf')), t[0]))
-    specs, pages, urls = [], {}, {}
-    for m, py, rel_md, _, fm in found:
-        specs.append((m, py, rel_md, fm))
-        dest_stem = page_nm(rel_md)
-        pages[m] = ((rel_md.parent/f'{dest_stem}.html').as_posix(), py.relative_to(root).as_posix())
-        urls[m] = (rel_md.parent/f'{dest_stem}.md').as_posix()
+    skip = covered.keys() | (skills - {pkg_name})
+    specs = [s for m in cands if m not in skip and (s := _module_spec(m, pkg_path, api_dir, existing_stems, excl))]
+    specs.sort(key=lambda s: (_order_tuple(s[3].get('order'), float('inf')), s[0]))
+    destinations = {m: (rel.with_name(f'{page_nm(rel)}.md'), py) for m,py,rel,_ in specs}
     for m, rel in covered.items():
         if rel.as_posix() in excl: continue
         py = _mod_src(pkg_path, pkg_name, m)
-        if py.is_file():
-            pages.setdefault(m, (rel.with_suffix('.html').as_posix(), py.relative_to(root).as_posix()))
-            urls.setdefault(m, rel.with_suffix('.md').as_posix())
+        if py.is_file(): destinations[m] = rel.with_suffix('.md'), py
+    pages = {m: (rel.with_suffix('.html').as_posix(), py.relative_to(root).as_posix()) for m,(rel,py) in destinations.items()}
+    urls = {m: rel.as_posix() for m,(rel,_) in destinations.items()}
     return specs, pages, urls

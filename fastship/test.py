@@ -510,8 +510,42 @@ Run `ship_test` across an entire project (notebooks, literate `.py` modules, and
 """
 
 
+def _test_targets(target, root, ship_dir, tpaths, ignore_fname, file_re, **kwargs):
+    if target and target.is_file():
+        if target.suffix == ".ipynb": return [target], [], None
+        if target.suffix == ".py":
+            mods = find_test_mods(target)
+            return [], mods, None if mods else target
+    whole_project = target is None or target == root
+    use_pytest = tpaths and not file_re and not kwargs.get("path_glob")
+    if not whole_project and use_pytest and any(target.is_relative_to(tp) for tp in tpaths): return [], [], target
+    src = ship_dir if whole_project else target
+    nbs = []
+    if src and src.exists():
+        try: nbs = [f.absolute() for f in sorted(nbglob(src, as_path=True, file_re=file_re, **kwargs)) if _keep_file(f, ignore_fname)]
+        except FileNotFoundError: pass
+    mods = find_test_mods(root, file_re=file_re)
+    if not whole_project: mods = [m for m in mods if m[0].is_relative_to(target)]
+    pytest_target = (root if whole_project else target) if use_pytest and (whole_project or not (nbs or mods)) else None
+    return nbs, mods, pytest_target
+
+
+def _run_group(worker, items, paths, pool_name, n_workers, **kwargs):
+    if n_workers is None: n_workers = 0 if len(items) == 1 else min(num_cpus(), 8)
+    method = "spawn" if sys.platform == "win32" else "forkserver"
+    results = parallel(worker, items, n_workers=n_workers, method=method, max_tasks_per_child=1, **kwargs)
+    failed, timings = [], []
+    if len(results) != len(items): failed.append(f"{pool_name} worker pool failed")
+    for (ok, dt), (path, root) in zip(results, paths):
+        label = str(path.relative_to(root)) if path.is_relative_to(root) else path.name
+        timings.append((label, dt))
+        if not ok: failed.append(label)
+    return failed, timings
+
+
 @call_parse(pos=["path"])
 @delegates(nbglob_cli)
+# chkstyle: ignore
 def ship_test(
     path: str = None, # Project directory, glob, or single `.ipynb`/`.py` file
     flags: str = "", # Space-separated test flags to enable (e.g. `"slow"`)
@@ -532,8 +566,6 @@ def ship_test(
     "Run notebook tests, literate `.py` module tests, and `pytest` (when `tests/` or `testpaths` is present)."
     if path and not Path(path).expanduser().exists(): kwargs["path_glob"], path = os.path.abspath(path), str(Path.cwd())
     target = Path(path).expanduser().resolve() if path else None
-    is_nb_file = bool(target and target.is_file() and target.suffix == ".ipynb")
-    is_py_file = bool(target and target.is_file() and target.suffix == ".py")
     start_dir = target.parent if (target and target.is_file()) else target
     root, data, _ = project_root(start_dir)
     try: cfg = get_config(start_dir)
@@ -541,69 +573,32 @@ def ship_test(
 
     skip_flags = () if do_all else _tst_flags(root, data, cfg)
     force_flags = tuple(flags.split())
-    timeout = ifnone(cell_timeout, cfg.get("cell_timeout", 600) if cfg else 600)
-    timing_min = ifnone(cell_timing_min, cfg.get("cell_timing_min") if cfg else None)
-    use_ip = use_ipython or bool(cfg and cfg.get("test_use_ipython", False))
-
-    is_root = target is None or target == root
-    tpaths = _pytest_testpaths(root, data)
-    in_tpaths = lambda p: any(p == tp or p.is_relative_to(tp) for tp in tpaths)
-    allow_pytest = not file_re and not kwargs.get("path_glob")
-    nb_files, py_mods, pytest_target = [], [], None
-    if is_nb_file: nb_files = [target]
-    elif is_py_file:
-        py_mods = find_test_mods(target)
-        if not py_mods: pytest_target = target
-    elif is_root:
-        if cfg and cfg.ship_path and cfg.ship_path.exists():
-            try: nb_files = [f.absolute() for f in sorted(nbglob(cfg.ship_path, as_path=True, file_re=file_re, **kwargs)) if _keep_file(f, ignore_fname)]
-            except FileNotFoundError: nb_files = []
-        py_mods = find_test_mods(root, file_re=file_re)
-        if allow_pytest and tpaths: pytest_target = root
-    elif allow_pytest and in_tpaths(target): pytest_target = target
-    else:
-        try: nb_files = [f.absolute() for f in sorted(nbglob(target, as_path=True, file_re=file_re, **kwargs)) if _keep_file(f, ignore_fname)]
-        except FileNotFoundError: nb_files = []
-        py_mods = [m for m in find_test_mods(root, file_re=file_re) if m[0].is_relative_to(target)]
-        if not nb_files and not py_mods and allow_pytest and tpaths: pytest_target = target
-
+    ship_dir = cfg.ship_path if cfg else None
+    settings = cfg or {}
+    timeout = ifnone(cell_timeout, settings.get("cell_timeout", 600)) or None
+    nb_files, py_mods, pytest_target = _test_targets(target, root, ship_dir, _pytest_testpaths(root, data), ignore_fname, file_re, **kwargs)
     if not nb_files and not py_mods and pytest_target is None:
         print("No notebooks, literate modules, or pytest suites were found.")
         return
 
-    mp_method = "spawn" if sys.platform == "win32" else "forkserver"
+    run = partial(_run_group, n_workers=n_workers, skip_flags=skip_flags, force_flags=force_flags, do_print=do_print, verbose=verbose, pause=pause)
     failed_items, timings = [], []
     if nb_files:
-        nw = (0 if len(nb_files) == 1 else min(num_cpus(), 8)) if n_workers is None else n_workers
-        wd = cfg.ship_path if (cfg and cfg.ship_path and cfg.ship_path.exists()) else root
-        with working_directory(wd):
-            if cfg and (setup := cfg.get("test_setup")):
+        with working_directory(ship_dir if ship_dir and ship_dir.exists() else root):
+            if setup := settings.get("test_setup"):
                 import_obj(setup)([c for f in nb_files for c in nb_test_cells(f, skip_flags, force_flags)])
             try:
-                results = parallel(test_nb, nb_files, skip_flags=skip_flags, force_flags=force_flags, n_workers=nw,
-                    basepath=root, pause=pause, do_print=do_print, verbose=verbose, save=save,
-                    cell_timeout=timeout or None, cell_timing_min=timing_min, use_ipython=use_ip, max_tasks_per_child=1, method=mp_method)
+                failed_items, timings = run(test_nb, nb_files, ((f, root) for f in nb_files), "notebook", basepath=root, save=save,
+                    cell_timeout=timeout, cell_timing_min=ifnone(cell_timing_min, settings.get("cell_timing_min")),
+                    use_ipython=use_ipython or bool(settings.get("test_use_ipython")))
             except KeyboardInterrupt:
                 sys.stderr.write("\nship-test interrupted; in-flight notebook stacks shown above\n")
                 sys.exit(130)
-        if len(results) != len(nb_files): failed_items.append("notebook worker pool failed")
-        for (ok, dt), f in zip(results, nb_files):
-            lbl = str(f.relative_to(root)) if f.is_relative_to(root) else f.name
-            timings.append((lbl, dt))
-            if not ok: failed_items.append(lbl)
-
     if py_mods:
-        nw = (0 if len(py_mods) == 1 else min(num_cpus(), 8)) if n_workers is None else n_workers
-        results = parallel(_run_mod_task, py_mods, skip_flags=skip_flags, force_flags=force_flags, do_print=do_print,
-            verbose=verbose, timeout=timeout or None, n_workers=nw, pause=pause, max_tasks_per_child=1, method=mp_method)
-        if len(results) != len(py_mods): failed_items.append("literate worker pool failed")
-        for (ok, dt), m in zip(results, py_mods):
-            lbl = str(m[0].relative_to(m[3])) if m[0].is_relative_to(m[3]) else m[0].name
-            timings.append((lbl, dt))
-            if not ok: failed_items.append(lbl)
-
-    pytest_ok = _run_pytest(root, target=None if pytest_target == root else pytest_target, verbose=verbose) if pytest_target is not None else True
-    if not pytest_ok: failed_items.append("pytest")
+        failed, times = run(_run_mod_task, py_mods, ((py, base) for py,_,_,base in py_mods), "literate", timeout=timeout)
+        failed_items.extend(failed)
+        timings.extend(times)
+    if pytest_target is not None and not _run_pytest(root, target=None if pytest_target == root else pytest_target, verbose=verbose): failed_items.append("pytest")
 
     if failed_items:
         listed = "\n\t".join(failed_items)

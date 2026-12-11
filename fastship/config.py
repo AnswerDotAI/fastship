@@ -227,28 +227,29 @@ class ShipConfig:
         raise AttributeError(k)
 
 
+def _manifest_project(root, data):
+    if proj := data.get("project"): return proj
+    if (p := root/"Cargo.toml").is_file(): pkg = p.read_toml().get("package") or {}
+    elif (p := root/"package.json").is_file(): pkg = p.read_json()
+    else: return {}
+    repo = pkg.get("repository")
+    urls = dict(Repository=repo.get("url") if isinstance(repo, dict) else repo, Documentation=pkg.get("homepage"))
+    return dict(name=pkg.get("name", ""), description=pkg.get("description", ""), urls={k:v for k,v in urls.items() if v})
+
+
 def _manifest_meta(root: Path, data: dict, ship: dict) -> dict:
-    proj = data.get("project") or {}
-    if not proj and (p := root / "Cargo.toml").is_file():
-        pkg = p.read_toml().get("package") or {}
-        proj = dict(name=pkg.get("name", ""), description=pkg.get("description", ""),
-            urls={k: v for k, v in dict(Repository=pkg.get("repository"), Documentation=pkg.get("homepage")).items() if v})
-    elif not proj and (p := root / "package.json").is_file():
-        pkg = p.read_json()
-        repo_v = pkg.get("repository")
-        repo_u = repo_v.get("url", "") if isinstance(repo_v, dict) else (repo_v or "")
-        proj = dict(name=pkg.get("name", ""), description=pkg.get("description", ""),
-            urls={k: v for k, v in dict(Repository=repo_u, Documentation=pkg.get("homepage")).items() if v})
+    proj = _manifest_project(root, data)
     lib_name = proj.get("name") or root.name
     auths = proj.get("authors") or [{}]
     a0 = auths[0] if isinstance(auths[0], dict) else {}
-    urls = _urls({"project": proj})
-    owner, rnm = repo_slug(root, {"project": proj})
+    manifest = {"project": proj}
+    urls = _urls(manifest)
+    owner, rnm = repo_slug(root, manifest)
     git_u = (urls.get("repository") or urls.get("source") or (gh_url(owner, rnm) if owner and rnm else "")).rstrip("/")
-    doc_u = ship.get("site_url") or docs_base_url(root, {"project": proj}, ship=ship)
-    u = urlparse(doc_u) if doc_u else None
-    doc_host = f"{u.scheme}://{u.netloc}" if u and u.scheme else ""
-    doc_baseurl = ((u.path if u else "") or "/").rstrip("/") or "/"
+    doc_u = ship.get("site_url") or docs_base_url(root, manifest, ship=ship)
+    u = urlparse(doc_u or "")
+    doc_host = f"{u.scheme}://{u.netloc}" if u.scheme else ""
+    doc_baseurl = u.path.rstrip("/") or "/"
     out = ship.get("output")
     output = out if isinstance(out, Path) else (root / (out or "_docs")).resolve()
     return dict(lib_name=lib_name, title=str(ship.get("title") or lib_name),

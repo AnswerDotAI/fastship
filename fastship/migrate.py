@@ -230,6 +230,13 @@ def _find_proj(p:Path) -> Path|None:
 _NBDEV_KEY_RENAMES = dict(nbs_path='ship-path', doc_path='output', package='lib-path')
 _NBDEV_KEY_DROPS = {'custom_sidebar', 'put_version_in_init', 'conda_requirements', 'conda_user', 'requirements'}
 
+def _nbdev_settings(settings):
+    cleaned = {}
+    for k,v in settings.items():
+        key = k.replace('-', '_')
+        if key not in _NBDEV_KEY_DROPS: cleaned[_NBDEV_KEY_RENAMES.get(key, k.replace('_', '-'))] = v
+    return cleaned
+
 def migrate_pyproject(
     proj_root:Path, # Project directory containing `pyproject.toml`
     extra_cfg:dict=None, # Additional `[tool.fastship]` settings to merge in
@@ -244,32 +251,21 @@ def migrate_pyproject(
     doc = tomlkit.parse(pyproj.read_text(encoding='utf-8'))
     tool = doc.get('tool')
     has_nb = isinstance(tool, dict) and 'nbdev' in tool
-    has_settings = bool(has_nb or extra_cfg)
-    if has_settings and (proj_root/CFG_FILE).is_file():
-        raise FileExistsError(f"Cannot migrate {pyproj} settings while {proj_root/CFG_FILE} already exists")
-    changed = False
     eps = nested_idx(doc, 'project', 'entry-points')
-    if isinstance(eps, dict) and 'nbdev' in eps:
+    has_ep = isinstance(eps, dict) and 'nbdev' in eps
+    if not (has_ep or has_nb or extra_cfg): return False
+    if (has_nb or extra_cfg) and (proj_root/CFG_FILE).is_file():
+        raise FileExistsError(f"Cannot migrate {pyproj} settings while {proj_root/CFG_FILE} already exists")
+    if has_ep:
         old_ep = dict(eps.pop('nbdev'))
         fs_ep = eps.setdefault('fastship', tomlkit.table())
-        for k, v in old_ep.items():
-            if k not in fs_ep: fs_ep[k] = v
-        changed = True
-    if has_settings:
-        cleaned = {}
-        if has_nb:
-            for k, v in dict(tool.pop('nbdev')).items():
-                nk = k.replace('-', '_')
-                if nk in _NBDEV_KEY_DROPS: continue
-                cleaned[_NBDEV_KEY_RENAMES.get(nk, k.replace('_', '-'))] = v
-        if extra_cfg: cleaned |= extra_cfg
-        if cleaned or has_nb:
-            fs_tbl = doc.setdefault('tool', tomlkit.table()).setdefault('fastship', tomlkit.table())
-            for k, v in cleaned.items():
-                if k not in fs_tbl: fs_tbl[k] = v
-        changed = True
-    if changed: pyproj.write_text(tomlkit.dumps(doc), encoding='utf-8')
-    return changed
+        for k,v in old_ep.items(): fs_ep.setdefault(k, v)
+    if has_nb or extra_cfg:
+        cleaned = _nbdev_settings(tool.pop('nbdev')) if has_nb else {}
+        fs_tbl = doc.setdefault('tool', tomlkit.table()).setdefault('fastship', tomlkit.table())
+        for k,v in (cleaned | (extra_cfg or {})).items(): fs_tbl.setdefault(k, v)
+    pyproj.write_text(tomlkit.dumps(doc), encoding='utf-8')
+    return True
 
 def _convert_sources(path, extra_moves):
     "Convert and rename the documents under `path`, returning the rename mapping."
@@ -293,6 +289,13 @@ def _nbdev_quarto_cfg(nbs_path:Path, proj_root:Path) -> dict:
         else: cfg['output'] = os.path.relpath(out_p, proj_root.resolve()).replace(os.sep, '/')
     return cfg
 
+def _quarto_root(path, proj):
+    if path == proj:
+        for subdir in ('.', 'ship', 'nbs', 'docs', 'docsrc'):
+            root = path/subdir
+            if (root/'_quarto.yml').is_file() or (root/'nbdev.yml').is_file(): return root
+    return path
+
 def migrate_quarto(
     path, # Source directory or project root
     extra_moves=None, # Additional source-to-destination `Path` pairs
@@ -303,12 +306,8 @@ def migrate_quarto(
     """
     p = Path(path).expanduser().absolute()
     if not p.is_dir(): raise NotADirectoryError(p)
-    proj, root = _find_proj(p), p
-    if proj == p and not any((p/f).is_file() for f in ('_quarto.yml', 'nbdev.yml')):
-        for cand in ('ship', 'nbs', 'docs', 'docsrc'):
-            if any((p/cand/f).is_file() for f in ('_quarto.yml', 'nbdev.yml')):
-                root = p/cand
-                break
+    proj = _find_proj(p)
+    root = _quarto_root(p, proj)
     py_data = (proj/PYPROJ).read_toml() if proj else {}
     qy, ny = root/'_quarto.yml', root/'nbdev.yml'
     has_nb = proj and (ny.is_file() or nested_idx(py_data, 'tool', 'nbdev') is not None)

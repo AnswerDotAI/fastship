@@ -50,7 +50,7 @@ def test_preview_change_filters():
         ('Page moved outside sources', FileMovedEvent(str(src/'page.md'), str(src.parent/'page.md')), True),
         ('Directory modified', DirModifiedEvent(str(src)), False),
         ('Directory deleted', DirDeletedEvent(str(src/'posts')), True)]
-    for _, event, expected in cases: assert preview_change(event, src, dest) == expected
+    for label, event, expected in cases: assert preview_change(event, src, dest) == expected, label
 
 
 def test_watch_changes_signals_on_write():

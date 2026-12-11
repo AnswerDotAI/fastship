@@ -34,10 +34,10 @@ from fastcore.utils import *
 from fastcore.meta import delegates
 from fastcore.project import set_py_var
 from fastcore.pyparse import parse_py, parse_py_file, patch_targets
-from pyskills.core import find_spec_noimport, mod_items
+from pyskills.core import find_spec_noimport
 
 from .config import get_config, modidx_settings, nbpath2html, norm_mod
-from .pydocs import _cls_members, _member_name, _mod_names, py_page_specs
+from .pydocs import _doc_items, py_page_specs
 
 __all__ = ['DocLookup', 'mod_syms', 'write_modidx', 'write_pkg_docs', 'patch_name', 'nbglob', 'nbglob_cli']
 
@@ -238,16 +238,8 @@ def mod_syms(
     for mod_nm, (page_html, py_rel) in mod_pages.items():
         try: mod = importlib.import_module(mod_nm)
         except Exception: continue
-        d = {mod_nm: (page_html, py_rel)}
-        for kind, *rest in mod_items(mod, _mod_names(mod)):
-            if kind != 'sym': continue
-            name, obj = rest
-            if isinstance(obj, types.ModuleType) or not (isinstance(obj, type) or callable(obj)): continue
-            d[f'{mod_nm}.{name}'] = (f'{page_html}#{name.lower()}', py_rel)
-            if isinstance(obj, type):
-                for m in _cls_members(obj):
-                    if mnm := _member_name(m): d[f'{mod_nm}.{name}.{mnm}'] = (f'{page_html}#{name.lower()}.{mnm.lower()}', py_rel)
-        if len(d) > 1: syms[mod_nm] = d
+        entries = {f'{mod_nm}.{name}': (f'{page_html}#{name.lower()}', py_rel) for name, _ in _doc_items(mod) if name}
+        if entries: syms[mod_nm] = {mod_nm: (page_html, py_rel), **entries}
     return syms
 
 

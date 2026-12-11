@@ -239,22 +239,24 @@ def resolve_nav(
     by_src = page_index(pages)
     return [_resolve_nav_item(o, by_src) for o in sidebar_links]
 
-# %% #692d2c54
-def _navlink(o, page): return A(o['text'], href=_href(o['href'], page), aria_current='page' if o['href'].lstrip('/')==page.dest else None)
-
-def _navli(o, page, expanded):
-    item = _navlink(o, page) if o.get('href') else o['text']
-    if children := o.get('children'): item = Details(Summary(item), Ul(*_navlist(children, page, expanded)), open=expanded)
-    return Li(item)
-
-def _navlist(items, page, expanded=False): return [_navli(o, page, expanded) for o in items]
-
+# %% #bf6fc620
 @patch(as_prop=True)
 def sidebar_items(self:Site):
     "Visible sidebar items in reading order, from `sidebar_links` or the document tree."
     links = self.settings.get('sidebar_links')
     items = resolve_nav(self.pages, links, site=self)
     return items if links is None else self.visible_links(items)
+
+
+# %% #692d2c54
+def _navlist(items, page, expanded=False):
+    links = []
+    for o in items:
+        item = o['text']
+        if href := o.get('href'): item = A(item, href=_href(href, page), aria_current='page' if href.lstrip('/')==page.dest else None)
+        if children := o.get('children'): item = Details(Summary(item), Ul(*_navlist(children, page, expanded)), open=expanded)
+        links.append(Li(item))
+    return links
 
 @patch
 def navigation(

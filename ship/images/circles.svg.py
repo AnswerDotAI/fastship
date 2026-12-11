@@ -27,7 +27,9 @@ class Circle(NamedTuple):
 
 
 class Generator:
-    size=800; min_shift=20; max_shift=60; min_width=20; min_circles=200; max_circles=300; min_radius=4
+    size, min_width, min_radius = 800, 20, 4
+    min_shift, max_shift = 20, 60
+    min_circles, max_circles = 200, 300
     def generate(self): return to_xml(Svg(*self.iter_elements(), width=self.size, height=self.size, xmlns='http://www.w3.org/2000/svg'), indent=False)
     def color(self): return f'hsl({randint(0, 360)}, {randint(75, 100)}%, 50%)'
 

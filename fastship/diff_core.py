@@ -41,6 +41,7 @@ def _slice_spans(spans, start, end):
 def _span_width(spans, color): return sum(len(t)+(4 if k!=' ' and not color else 0) for k,t in spans)
 
 
+# chkstyle: ignore
 def _render_spans(spans, maxlen, color):
     total = sum(len(t) for _,t in spans)
     start,end = 0,total

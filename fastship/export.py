@@ -99,6 +99,20 @@ def _export_procs(procs:str='', cfg=None):
     if isinstance(procs_cfg, str): procs_cfg = procs_cfg.split()
     return [import_obj(p) for p in procs_cfg] if procs_cfg else None
 
+# %% #da49684d
+def _refresh_project(cfg, changed_nb):
+    from fastship.llms import sync_pkg_docs
+    from fastship.cli import _write_readme
+    lib = cfg.lib_path
+    if lib and lib.exists():
+        if (lib/INIT_PY).is_file() and (p := update_init_mdoc(lib)): yield p
+        if p := _build_modidx(lib, ship_path=cfg.ship_path): yield p
+    if p := sync_pkg_docs(cfg.root, cfg.data, ship_path=cfg.ship_path): yield p
+    for contrib, nb in ((False, cfg.readme_nb), (True, cfg.contributing_nb)):
+        if changed_nb and (not cfg.ship_path or (cfg.ship_path/nb).resolve() != changed_nb): continue
+        if p := _write_readme(cfg, cfg.root, contributing=contrib, force=False): yield p
+
+
 # %% #c15f2b15
 # chkstyle: ignore
 @call_parse(pos=['path'])
@@ -111,30 +125,14 @@ def ship_export(
     "Export notebooks to Python modules and refresh tracked generated files (`_modidx.py` and generated `README.md`/`CONTRIBUTING.md`)"
     if os.environ.get('IN_TEST', 0): return []
     target = Path(path).expanduser().resolve() if path else None
-    single_file = bool(target and target.is_file())
     cfg = get_config(target)
-    is_root = target is None or target == cfg.root
-    changed = []
+    single = target if target and target.is_file() else None
     with working_directory(cfg.root):
         proc_objs = _export_procs(procs, cfg)
-        if single_file: changed.extend(nb_export(target, procs=proc_objs) or ())
+        if single: changed = nb_export(single, procs=proc_objs)
         else:
-            scan_dir = cfg.ship_path if is_root else target
-            if scan_dir and scan_dir.exists():
-                owners = {}
-                for f in nbglob(path=scan_dir, as_path=True, **kwargs).sorted('name'):
-                    changed.extend(_nb_export(f, procs=proc_objs, owners=owners) or ())
-        if cfg.lib_path and cfg.lib_path.exists():
-            if (cfg.lib_path/INIT_PY).is_file() and (init_p := update_init_mdoc(cfg.lib_path)): changed.append(init_p)
-            if idx_p := _build_modidx(cfg.lib_path, ship_path=cfg.ship_path): changed.append(idx_p)
-        from fastship.llms import sync_pkg_docs
-        if dp := sync_pkg_docs(cfg.root, cfg.data, ship_path=cfg.ship_path): changed.append(dp)
-        from fastship.cli import ship_readme
-        for contrib, fn, nb_key, dflt_nb in ((False, 'README.md', 'readme_nb', 'index.ipynb'), (True, 'CONTRIBUTING.md', 'contributing_nb', 'contributing.ipynb')):
-            nb_nm = cfg.get(nb_key, dflt_nb)
-            if not single_file or (cfg.ship_path and target == (cfg.ship_path/nb_nm).resolve()):
-                dest = cfg.root/fn
-                before = dest.read_bytes() if dest.is_file() else None
-                ship_readme(cfg.root, contributing=contrib, force=False)
-                if dest.is_file() and dest.read_bytes() != before: changed.append(dest)
-    return changed
+            src = cfg.ship_path if target in (None, cfg.root) else target
+            files = nbglob(path=src, as_path=True, **kwargs).sorted('name') if src and src.exists() else []
+            owners = {}
+            changed = [p for f in files for p in _nb_export(f, procs=proc_objs, owners=owners)]
+        return [*changed, *_refresh_project(cfg, single)]

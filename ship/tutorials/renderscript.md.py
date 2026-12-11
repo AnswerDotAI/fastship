@@ -4,6 +4,8 @@ description: Introduction to RenderScripts -- create web pages using python
 order: 3
 ---"""
 
+from inspect import getsource
+
 def im(fn, width): return f"![](/images/{fn}){{width={width}%}}"
 def row(cols): return "|" + "|".join(cols) + "|"
 
@@ -20,44 +22,28 @@ This approach can be particularly helpful for generating data-driven documents. 
 
 """)
 
-testimonials = [
-    ('chris-lattner.png', 'Chris Lattner', 'Inventor of Swift and LLVM'),
-    ('fernando-pérez.jpeg', 'Fernando Pérez', 'Creator of Jupyter'),
-    ('david-berg.jpeg', 'David Berg', 'Software Engineer, Netflix'),
-    ('erik-gaasedelen.jpeg', 'Erik Gaasedelen', 'Software Engineer, Lyft'),
-    ('roxanna-pourzand.jpeg', 'Roxanna Pourzand', 'Product Manager, Transform'),
-    ('hugo-bowne-anderson.jpeg', 'Hugo Bowne-Anderson', 'Head of Developer Relations, Outerbounds')
-]
-print(row(['', 'Name', 'Position']))
-print(row(['---', '---', '---']))
-for fname, name, position in testimonials:
-    print(row([im(fname, 60), name, position]))
+def print_testimonials():
+    testimonials = [
+        ('chris-lattner.png', 'Chris Lattner', 'Inventor of Swift and LLVM'),
+        ('fernando-pérez.jpeg', 'Fernando Pérez', 'Creator of Jupyter'),
+        ('david-berg.jpeg', 'David Berg', 'Software Engineer, Netflix'),
+        ('erik-gaasedelen.jpeg', 'Erik Gaasedelen', 'Software Engineer, Lyft'),
+        ('roxanna-pourzand.jpeg', 'Roxanna Pourzand', 'Product Manager, Transform'),
+        ('hugo-bowne-anderson.jpeg', 'Hugo Bowne-Anderson', 'Head of Developer Relations, Outerbounds')]
+    print(row(['', 'Name', 'Position']))
+    print(row(['---', '---', '---']))
+    for fname, name, position in testimonials: print(row([im(fname, 60), name, position]))
 
-print("""
+print_testimonials()
+print(f"""
 
-When creating a table like this, it can be tricky to ensure that markdown is correct and consistent for every row. It can be easier and more maintainable to programatically generate it. The table above is generated from the following python list:
+Each testimonial is a tuple of image filename, name, and position. The function that printed the table above uses `im` to format an image and `row` to put a Markdown table separator between columns:
 
-::: {.column-screen-inset-right}
+::: {{.column-screen-inset-right}}
 ```python
-testimonials = [
-    ('chris-lattner.png', 'Chris Lattner', 'Inventor of Swift and LLVM'),
-    ('fernando-pérez.jpeg', 'Fernando Pérez', 'Creator of Jupyter'),
-    ('david-berg.jpeg', 'David Berg', 'Software Engineer, Netflix'),
-    ('erik-gaasedelen.jpeg', 'Erik Gaasedelen', 'Software Engineer, Lyft'),
-    ('roxanna-pourzand.jpeg', 'Roxanna Pourzand', 'Product Manager, Transform'),
-    ('hugo-bowne-anderson.jpeg', 'Hugo Bowne-Anderson', 'Head of Developer Relations, Outerbounds')
-]
+{getsource(print_testimonials).rstrip()}
 ```
 :::
-
-To produce the table from this python list, the following four lines of code are used:
-
-```python
-print(row(['', 'Name', 'Position']))
-print(row(['---', '---', '---']))
-for fname, name, position in testimonials:
-    print(row([im(fname, 60), name, position]))
-```
 
 For richer HTML layouts and reusable components, use `fastcore.xml` tags (`Div`, `Img`, `P`, `to_xml`) directly — see [`_index.py`](https://github.com/AnswerDotAI/fastship/blob/main/ship/_index.py) and [`index.qmd`](https://github.com/AnswerDotAI/fastship/blob/main/ship/index.qmd) behind the [fastship home page](https://ship.fast.ai).
 
