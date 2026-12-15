@@ -2,6 +2,14 @@
 
 <!-- do not remove -->
 
+## 0.1.32
+
+### New Features
+
+- Enable social meta tags by default, default homepage description to site description, and print ship-pages hint in scaffold ([#75](https://github.com/AnswerDotAI/fastship/issues/75))
+- Refactor core modules by extracting helpers and simplifying control flow ([#74](https://github.com/AnswerDotAI/fastship/issues/74))
+
+
 ## 0.1.31
 
 ### New Features
