@@ -720,7 +720,7 @@ def _img_url(self:Site, img, rel='index.md'):
 def _social_tags(self:Site, page:Page, title:str, desc, body_img, key:str):
     s, (attr, pre, extra) = self.settings, SOCIAL[key]
     site, own = s.get(key), page.meta.get(key)
-    if not (site or own): return []
+    if ifnone(own, site) is False: return []
     cfg, own = (o if isinstance(o, dict) else {} for o in (site, own))
     img = self._img_url(own.get('image', page.meta.get('image')), page.rel) or ('' if cfg.get('image') else body_img())
     # A page's image replaces the site's image settings, whose alt text and size describe the site's image
@@ -741,7 +741,7 @@ def meta_tags(
     html:str=None,   # Rendered article HTML, with links relative to the output page
 ):
     "Description, Open Graph and Twitter card `<meta>` tags for `page`"
-    desc = page.meta.get('description')
+    desc = page.meta.get('description', self.settings.get('description') if page.dest=='index.html' else None)
     body_img = functools.cache(lambda: self._img_url(self.page_image(page, html), page.dest) or '')
     return ([Meta(name='description', content=_plain(desc))] if desc else []) + sum((self._social_tags(page, title, desc, body_img, k) for k in SOCIAL), [])
 

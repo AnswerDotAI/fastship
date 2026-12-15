@@ -77,6 +77,7 @@ def _created(root: Path, *cmds: str) -> Path:
     print(f"Created {root}")
     print(f"Next:\n  cd {root}")
     for o in cmds: print(f"  {o}")
+    if (root / ".github/workflows/docs.yml").is_file(): print("  ship-pages  # Run once after adding a GitHub remote")
     return root
 
 
