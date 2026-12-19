@@ -763,7 +763,9 @@ def unknown_keys(
     return res
 
 # %% #1f0cc5ff
-def _load_highlight(h): return regex_highlighter(h) if isinstance(h, dict) else import_obj(h) if isinstance(h, str) else h
+def _load_highlight(h):
+    if isinstance(h, str): h = import_obj(h)
+    return regex_highlighter(h) if isinstance(h, dict) else h
 
 @patch
 def page_head(
