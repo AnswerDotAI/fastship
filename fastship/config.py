@@ -2,7 +2,9 @@
 
 Configure `fastship` in either `ship.toml` at the project root or `[tool.fastship]` inside `pyproject.toml` (never both; optional when defaults suffice). Packaging metadata (`name`, `version`, `description`, `authors`, `urls`, `entry-points`) is read directly from native manifests (`pyproject.toml`, `Cargo.toml`, `package.json`) and git remotes without duplication.
 
-Use `ship-bump` from the command line or `ship_bump` in Python to increment semantic versions (`X.Y.Z`) or `.postN` suffixes in `Cargo.toml`, `package.json`, static `[project].version`, or `pkg/__init__.py`, syncing any `version-files` in the same step.
+Use `ship-bump` from the command line or `ship_bump` in Python to increment semantic versions (`X.Y.Z`) or `.postN` suffixes in `Cargo.toml`, `package.json`, or `pyproject.toml`, syncing any `version-files` in the same step.
+
+New Python and Zig projects store their version in `[project].version`. Fastship still bumps older setuptools projects that read `__version__` from `__init__.py`, but this convention is deprecated. Run `ship-clean --static-version` to move the current version to `pyproject.toml` without bumping it. Replace uses of `pkg.__version__` with `importlib.metadata.version("distribution-name")`.
 
 ```bash
 ship-bump                  # bump patch (or .postN when present)
@@ -26,7 +28,7 @@ __all__ = [
 ]
 
 from collections.abc import Callable
-import importlib, json, re, shlex, subprocess, tomllib
+import ast, importlib, json, re, shlex, sys, subprocess, tomllib
 import tomlkit
 from dataclasses import dataclass, field
 from typing import Literal
@@ -334,6 +336,30 @@ def _bump(old: str, write, version_files: list[Path] = (), part: int = None, unb
     return new
 
 
+def _uses_init_version(cfg):
+    if nested_idx(cfg.data, 'build-system', 'build-backend')!='setuptools.build_meta': return False
+    if nested_idx(cfg.data, 'project', 'dynamic')!=['version']: return False
+    dynamic = nested_idx(cfg.data, 'tool', 'setuptools', 'dynamic')
+    return dynamic==dict(version=dict(attr=f'{cfg.pkg}.__version__')) and project_type(cfg.root, cfg.data)!='rust'
+
+
+def _static_version(cfg):
+    if nested_idx(cfg.data, 'project', 'version') is not None: return
+    if not _uses_init_version(cfg): raise CliError('Expected a setuptools project with a version from package.__version__')
+    src = cfg.init_file.read_text(encoding='utf-8')
+    mod = parse_py(src)
+    node, version = mod.assigns.get('__version__'), mod.literals.get('__version__')
+    lines = src.splitlines(keepends=True)
+    if not (isinstance(version, str) and isinstance(node, ast.Assign) and len(node.targets)==1
+        and lines[node.lineno-1].strip()==ast.get_source_segment(src, node)):
+        raise CliError(f'Expected a standalone __version__ string assignment in {cfg.init_file}')
+    del lines[node.lineno-1]
+    doc = tomlkit.parse(cfg.pyproject.read_text(encoding='utf-8'))
+    del doc['project']['dynamic'], doc['tool']['setuptools']['dynamic']
+    doc['project']['version'] = version
+    write_if_changed(cfg.pyproject, tomlkit.dumps(doc))
+    write_if_changed(cfg.init_file, ''.join(lines))
+
 def bump_cfg(
     cfg: ShipConfig, # Already-loaded project configuration
     part: int = None, # Semver part from the left (`0` major, `1` minor, `2` patch); defaults to `.postN` when present, else patch (`2`)
@@ -342,6 +368,8 @@ def bump_cfg(
 ) -> str: # The new version string
     "Bump the authoritative version file for `cfg` and sync configured `version-files`."
     old, write = version_src or version_source(cfg)
+    if _uses_init_version(cfg):
+        print("Warning: Versioning via __version__ is deprecated. Update any references to __version__ and run ship-clean --static-version.", file=sys.stderr)
     return _bump(old, write, cfg.version_files, part=part, unbump=unbump)
 
 
