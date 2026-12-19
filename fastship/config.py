@@ -50,12 +50,12 @@ _RE_ORDER = re.compile(r"^(\d+)([a-zA-Z][a-zA-Z0-9]*)$")
 
 SHIP_DEFAULTS = dict(output="_docs", tst_flags="notest", recursive=True, readme_nb="index.ipynb",
     contributing_nb="contributing.ipynb", clean_ids=True, clear_all=False, jupyter_hooks=False, branch="main",
-    doc_procs=[], export_procs=[], pre_docs=[], post_docs=[], to_meta=[], exec_all=False, test_use_ipython=False,
+    doc_procs=[], export_procs=[], pre_docs=[], post_docs=[], to_meta=[], exec_all=False,
     cell_timeout=600, wheel_only=False, changelog_file="CHANGELOG.md", version_files=[], api_dir="api")
 
 NB_KEYS = {"ship_path", "lib_path", "recursive", "tst_flags", "clean_ids", "clear_all", "to_meta",
     "allowed_metadata_keys", "allowed_cell_metadata_keys", "jupyter_hooks", "doc_procs", "export_procs",
-    "pre_docs", "post_docs", "exec_all", "test_use_ipython", "cell_timeout", "cell_timing_min", "test_setup",
+    "pre_docs", "post_docs", "exec_all", "cell_timeout", "cell_timing_min", "test_setup",
     "strip_libs", "readme_nb", "contributing_nb", "strip_magics", "llms_exclude", "llms_extra", "api_dir"}
 RELEASE_KEYS = {"branch", "version_files", "wheel_only", "release", "changelog_file", "rs"}
 SHIP_KEYS = NB_KEYS | RELEASE_KEYS

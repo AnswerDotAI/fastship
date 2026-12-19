@@ -7,7 +7,7 @@ execute:
   output: asis
 ---
 
-*Qmd documents* are Markdown documents with executable `{python}` code blocks and rich layout directives rendered by `fastship` (via `mdhtml` and `execnb.minipy`, with no Quarto or Pandoc installation required). Every markdown cell in a `fastship` notebook supports the same Markdown extensions, and `fastship` also builds plain `.md` files, `.qmd` files, and [RenderScripts](/tutorials/renderscript.html).
+*Qmd documents* are Markdown documents with executable `{python}` code blocks and rich layout directives rendered by `fastship` (via `mdhtml` and `ipycore`, with no Quarto or Pandoc installation required). Every markdown cell in a `fastship` notebook supports the same Markdown extensions, and `fastship` also builds plain `.md` files, `.qmd` files, and [RenderScripts](/tutorials/renderscript.html).
 
 Just like with RenderScripts, you can use hot/live reloading with plain qmd text files -- so as soon as you save the file, you'll see the new output in your web browser (assuming you've got `ship-preview` running).
 

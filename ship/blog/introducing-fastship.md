@@ -24,13 +24,13 @@ Notebook authoring keeps the full `nbdev` workflow. `ship-export` writes Python 
 
 `ship-docs` builds HTML and `.md` copies of every page into `_docs/` directly in Python using `mdhtml`, indexes them with Pagefind, and links backticked Python symbols across `fastship` and legacy `nbdev` packages. Pure-Python projects build in under a second. Multi-notebook sites preprocess notebooks in parallel so full sites like `ship.fast.ai` finish in a couple of seconds.
 
-Code execution follows the file extension. `{python}` fences inside `.md` files and `.py` docstrings render statically during `ship-docs` and execute during `ship-test`. Only `.qmd` files execute `{python}` blocks at site-build time, running in `execnb.minipy` without starting a Jupyter server.
+Code execution follows the file extension. `{python}` fences inside `.md` files and `.py` docstrings render statically during `ship-docs` and execute during `ship-test`. Only `.qmd` files execute `{python}` blocks at site-build time, running in `ipycore` without starting a Jupyter server.
 
 One navigation order produces the HTML sidebar, `_docs/llms.txt` (plus companion `llms-*.txt` files from skill and guidance modules), and the installed `_modidx.py` catalog that `pyskills` `doc()` reads. Blogs use the same static site engine. Add a `listing` block to `ship/blog/index.md` with `sidebar: false` and `feed: true` to publish dated cards, category filters, and an RSS feed at `/blog/index.xml`. Set `draft-mode = "unlinked"` to share draft posts by direct URL while hiding them from listings, feeds, and search.
 
 ## One test command and one release loop
 
-`ship-test` runs notebook lessons, executable `{python}` blocks inside `.py` docstrings (in isolated `execnb.minipy` processes), and `pytest` suites under one command. You can write runnable examples in a module's docstrings and test them in CI alongside notebooks and unit tests.
+`ship-test` runs notebook lessons, executable `{python}` blocks inside `.py` docstrings (in isolated `ipycore` processes), and `pytest` suites under one command. You can write runnable examples in a module's docstrings and test them in CI alongside notebooks and unit tests.
 
 Configuration stays minimal. Optional site and tool settings live in either `ship.toml` (for standalone sites, blogs, or Rust crates) or `[tool.fastship]` in `pyproject.toml`, while package metadata stays in its native manifest (`pyproject.toml`, `Cargo.toml`, or `package.json`).
 

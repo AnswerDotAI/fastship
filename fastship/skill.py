@@ -20,7 +20,7 @@ Release / git|`ship-bump`, `ship-changelog`, `ship-pypi`, `ship-gh`, `ship-relea
 
 - config: `ship.toml` or `[tool.fastship]` (never both; optional); packaging metadata in native manifests + git remote; no personal config file
 - layout: source `ship/` (explicit `ship-path` overrides, e.g. `"."`); output `_docs/`
-- formats: mix `.ipynb`, `.py`, `.md`, `.qmd`, render scripts (`*.md.py`, `*.qmd.py`, `*.svg.py`) freely; `.md`/`.py` `{python}` fences test under `ship-test` and render statically; `.qmd` executes `{python}` at build time via `execnb.minipy` (zero Jupyter)
+- formats: mix `.ipynb`, `.py`, `.md`, `.qmd`, render scripts (`*.md.py`, `*.qmd.py`, `*.svg.py`) freely; `.md`/`.py` `{python}` fences test under `ship-test` and render statically; `.qmd` executes `{python}` at build time via `ipycore` (zero Jupyter)
 - tracked vs built: `ship-export` → modules, `_modidx.py` (syms + `docs`), marker-guarded `README.md`/`CONTRIBUTING.md`, `export_procs`; `ship-watch` → saved module + `export_procs`; `ship-docs` → disposable `_docs/` (HTML, `.md`, `llms*.txt`; authored `ship/llms.txt` copied verbatim); `ship-readme` overwrites standalone; `ship-llms` prints `llms.txt` (or `--out`)
 - nav & links: one order drives sidebar, `_docs/llms.txt`, `_modidx.docs` (final in `doc(pkg)`, `doc(pkg.skill)`); `.md` copies; entry points: write `fastship` only, `DocLookup` reads `fastship` + legacy `nbdev`
 - git drivers: `ship-diff-driver` (text + notebooks) and `ship-merge` via git config + `.gitattributes`; Jupyter pre-save clean (`fastship.clean.clean_jupyter`): separate opt-in (`tutorials/git_friendly_jupyter.md`)

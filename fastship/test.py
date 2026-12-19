@@ -15,7 +15,7 @@ Press Ctrl-C during a hung notebook run to dump each worker's synchronous stack 
 # - order: 4
 # - title: Testing notebooks, literate modules, and pytest
 
-import ast, asyncio, contextlib, importlib, importlib.util, inspect, io, os, re, signal, subprocess, sys, threading, time, traceback
+import ast, contextlib, importlib, importlib.util, inspect, io, os, re, signal, subprocess, sys, threading, time, traceback
 from pathlib import Path
 from typing import NamedTuple
 
@@ -40,30 +40,12 @@ _cur_shell = [None]
 
 
 
-def _await_chain(t):
-    "One frame per coroutine in task `t`'s await chain, deepest last."
-    co = t.get_coro()
-    while co is not None:
-        f = getattr(co, "cr_frame", None) or getattr(co, "ag_frame", None) or getattr(co, "gi_frame", None)
-        if f is not None: yield f, f.f_lineno
-        co = getattr(co, "cr_await", None) or getattr(co, "ag_await", None) or getattr(co, "gi_yieldfrom", None)
-
-
 def _int_handler(signum, frame):
     "Dump the running notebook's stack and exit; installed on SIGINT by `test_nb`."
     if _cur_nb[0] is not None:
         buf = io.StringIO()
         traceback.print_stack(frame, file=buf)
-        k = _cur_shell[0]
-        if k is not None:
-            f = sys._current_frames().get(k._thread.ident)
-            if f is not None:
-                print("\n--- shell loop thread ---", file=buf)
-                traceback.print_stack(f, file=buf)
-            with contextlib.suppress(RuntimeError):
-                for t in asyncio.all_tasks(k.loop):
-                    print(f"\n{t}", file=buf)
-                    buf.writelines(traceback.StackSummary.extract(_await_chain(t)).format())
+        if (k := _cur_shell[0]) is not None: buf.write(k.format_stacks())
         os.write(2, f"\n=== ship-test interrupted: {_cur_nb[0]} ===\n{buf.getvalue()}".encode())
     os._exit(130)
 
@@ -102,7 +84,6 @@ def test_nb(
     basepath=None, # Path prepended to `sys.path`
     verbose: bool = False, # Stream stdout and stderr from cells
     save: bool = False, # Write executed outputs back to the notebook on success
-    use_ipython: bool = False, # Run with real IPython instead of `execnb.minipy`
     cell_timeout: int = 600, # Seconds before each cell times out (`None` disables limit)
     cell_timing_min: float = None, # Print cells slower than this many seconds
 ) -> tuple[bool, float]: # `(passed, elapsed_seconds)`
@@ -133,17 +114,18 @@ def test_nb(
 
         start = time.time()
         from execnb.shell import CaptureShell
-        k = CaptureShell(fn, use_ipython=use_ipython)
-        _cur_shell[0] = k
-        if do_print: print(f"Starting {fn}")
-        try:
-            with working_directory(fn.parent):
-                k.run_all(nb, exc_stop=True, preproc=lambda c: not eligible(c), postproc=_postproc, verbose=verbose, cell_timeout=cell_timeout)
-                if save: write_nb(nb, fn)
-                res = True
-        except Exception:
-            if showerr: sys.__stderr__.write((k.prettytb(fname=fn) or traceback.format_exc()) + "\n")
-            res = False
+        with CaptureShell(fn) as k:
+            if not in_notebook(): k.install()
+            _cur_shell[0] = k
+            if do_print: print(f"Starting {fn}")
+            try:
+                with working_directory(fn.parent):
+                    k.run_all(nb, exc_stop=True, preproc=lambda c: not eligible(c), postproc=_postproc, verbose=verbose, cell_timeout=cell_timeout)
+                    if save: write_nb(nb, fn)
+                    res = True
+            except Exception:
+                if showerr: sys.__stderr__.write((k.prettytb(fname=fn) or traceback.format_exc()) + "\n")
+                res = False
         if k.leaks and showerr: sys.__stderr__.write(f"{fn}: {len(k.leaks)} leaked task(s) survived cancellation\n")
         if do_print: print(f"- Completed {fn}")
         return res, time.time() - start
@@ -301,7 +283,7 @@ def run_py_mod(
     mod_nm, pkg, root = _infer_mod_ctx(fn, mod_nm, pkg, root)
     default_eval = fm_default_eval(fm)
     from execnb.shell import CaptureShell
-    prev_test, k = os.environ.get("IN_TEST"), None
+    prev_test = os.environ.get("IN_TEST")
     os.environ["IN_TEST"] = "1"
     t0 = time.monotonic()
     try:
@@ -309,18 +291,14 @@ def run_py_mod(
             steps = [s for s in py_steps(src, ns=mod.__dict__, pkg=pkg)
                 if should_run_step(s, default_eval, skip_flags or (), force_flags or ())]
             if not steps: return True, time.monotonic() - t0, ""
-            k = CaptureShell(root, timeout=timeout, use_ipython=False)
-            k.user_module = mod
-            k.user_ns = k.user_global_ns = mod.__dict__
-            before = asyncio.all_tasks(k.loop)
-            err = ""
-            for step in steps:
-                if err := _exec_step(k, step, fn, verbose, timeout): break
-            if leaks := k._reap(before, 5): err = f"{err}{fn}: {len(leaks)} leaked task(s) survived cancellation\n"
+            with CaptureShell(root, timeout=timeout, user_module=mod) as k:
+                err = ""
+                for step in steps:
+                    if err := _exec_step(k, step, fn, verbose, timeout): break
+            if k.leaks: err = f"{err}{fn}: {len(k.leaks)} leaked task(s) survived cancellation\n"
             return not err, time.monotonic() - t0, err
     except BaseException: return False, time.monotonic() - t0, traceback.format_exc()
     finally:
-        if k is not None and hasattr(k, "close"): k.close()
         if prev_test is None: os.environ.pop("IN_TEST", None)
         else: os.environ["IN_TEST"] = prev_test
 
@@ -559,7 +537,6 @@ def ship_test(
     save: bool = False, # Write executed outputs back to notebooks on success
     cell_timeout: int = None, # Seconds before each cell/step times out (`0` disables limit; default 600)
     cell_timing_min: float = None, # Print notebook cells slower than this many seconds
-    use_ipython: bool = False, # Run notebooks with real IPython instead of `execnb.minipy`
     file_re: str = None, # Only run notebooks/modules whose path matches this regex
     **kwargs,
 ) -> None:
@@ -589,8 +566,7 @@ def ship_test(
                 import_obj(setup)([c for f in nb_files for c in nb_test_cells(f, skip_flags, force_flags)])
             try:
                 failed_items, timings = run(test_nb, nb_files, ((f, root) for f in nb_files), "notebook", basepath=root, save=save,
-                    cell_timeout=timeout, cell_timing_min=ifnone(cell_timing_min, settings.get("cell_timing_min")),
-                    use_ipython=use_ipython or bool(settings.get("test_use_ipython")))
+                    cell_timeout=timeout, cell_timing_min=ifnone(cell_timing_min, settings.get("cell_timing_min")))
             except KeyboardInterrupt:
                 sys.stderr.write("\nship-test interrupted; in-flight notebook stacks shown above\n")
                 sys.exit(130)
