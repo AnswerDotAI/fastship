@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.35
+
+### Bug Fixes
+
+- Resolve string highlighters before dict check in _load_highlight ([#79](https://github.com/AnswerDotAI/fastship/pull/79)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.34
 
 ### New Features
