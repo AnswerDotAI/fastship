@@ -13,10 +13,10 @@ from warnings import warn
 
 from fastcore.basics import nested_idx
 from fastcore.nbio import dict2nb, join_out, nb2dict, nb2str, repair_nb, write_nb, _directive, _unparse_dir
-from fastcore.script import bool_arg, call_parse
+from fastcore.script import CliError, bool_arg, call_parse
 from fastcore.xtras import globtastic, rtoken_hex
 
-from .config import get_config
+from .config import _static_version, get_config
 
 __all__ = ['clean_nb', 'process_write', 'ship_clean', 'clean_jupyter']
 
@@ -168,8 +168,11 @@ def ship_clean(
     stdin:bool=False, # Read notebook JSON from `sys.stdin` and write to `sys.stdout`?
     repair:bool_arg=True, # Fix structural problems such as stray outputs on non-code cells?
     to_meta:str=None, # Space-separated directive names to move to cell metadata (defaults to config `to_meta`)
+    static_version:bool=False, # Move the setuptools version from __init__.py to pyproject.toml instead of cleaning notebooks
 ):
     """Clean all notebooks in `fname` to avoid merge conflicts.
+
+    To migrate an older setuptools project, run `ship-clean --static-version` at the root. This moves the literal `__version__` from the package's `__init__.py` into `[project].version` in `pyproject.toml` instead of cleaning notebooks. Replace uses of `pkg.__version__` with `importlib.metadata.version("distribution-name")`.
 
     Defaults to `config.ship_path` when `fname` is omitted, and resolves each file's own project configuration. Configure `allowed_metadata_keys`, `allowed_cell_metadata_keys`, and `to_meta` in `ship.toml` or under `[tool.fastship]` in `pyproject.toml`:
 
@@ -180,6 +183,9 @@ def ship_clean(
     to_meta = ["export"]
     ```
     """
+    if static_version:
+        if stdin or disp: raise CliError('--static-version cannot be combined with --stdin or --disp')
+        return _static_version(get_config(fname))
     _clean = partial(_ship_clean, clear_all=clear_all, repair=repair, to_meta=to_meta)
     if stdin: return process_write('Failed to clean notebook', _clean, f_in=sys.stdin, f_out=sys.stdout)
     if fname is None: fname = get_config().ship_path

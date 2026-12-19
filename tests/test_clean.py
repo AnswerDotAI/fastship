@@ -113,3 +113,28 @@ def test_to_meta_ship_clean_and_clean_jupyter(tmp_path):
     untouched = dict(type='notebook', content=nb2dict(new_nb(['#| export\n1+1'])))
     clean_jupyter(nb_p, untouched)
     assert ''.join(untouched['content']['cells'][0]['source']) == '#| export\n1+1'
+
+def test_static_version(tmp_path):
+    pkg = tmp_path/'demo'
+    pkg.mkdir()
+    init, manifest = pkg/'__init__.py', tmp_path/'pyproject.toml'
+    init.write_text('"""Demo."""\n__version__ = "1.2.3.post0"\nfrom .core import f\n')
+    manifest.write_text('''[build-system]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "demo"  # keep this
+dynamic = ["version"]
+
+[tool.setuptools.dynamic]
+version = {attr = "demo.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["demo"]
+''')
+    for _ in range(2): ship_clean(str(tmp_path), static_version=True)
+    data = manifest.read_toml()
+    assert data['project']==dict(name='demo', version='1.2.3.post0')
+    assert data['tool']['setuptools']==dict(packages=dict(find=dict(include=['demo'])))
+    assert 'name = "demo"  # keep this' in manifest.read_text()
+    assert init.read_text()=='"""Demo."""\nfrom .core import f\n'

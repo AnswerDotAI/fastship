@@ -12,13 +12,14 @@ notation: /why
 
 Type|Version source|`ship-release` flow
 -|-|-
-Python / notebook / hybrid|`pkg/__init__.py` (`dynamic = ["version"]`) or static `[project].version`|changelog (`breaking`→Breaking Changes, `enhancement`→New Features, `bug`→Bug Fixes), push, local `uv build --clear` + `uv publish` (`UV_PUBLISH_TOKEN`, else `~/.pypirc` `[pypi]` unless `UV_PUBLISH_{URL,INDEX}` set), GitHub release, bump
+Python / notebook / hybrid|`[project].version`|changelog (`breaking`→Breaking Changes, `enhancement`→New Features, `bug`→Bug Fixes), push, local `uv build --clear` + `uv publish` (`UV_PUBLISH_TOKEN`, else `~/.pypirc` `[pypi]` unless `UV_PUBLISH_{URL,INDEX}` set), GitHub release, bump
 Maturin/PyO3|`Cargo.toml` (`[workspace.package]` or `[package]`); unpublished `py/` via `[tool.maturin].manifest-path`|push `vX.Y.Z` tag (CI builds/publishes), bump
 Rust crate|`Cargo.toml` (no `pyproject.toml`)|push `vX.Y.Z` tag (CI publishes), bump
-Zig Python|`pkg/__init__.py` (wheel-only)|push `vX.Y.Z` tag (CI builds/publishes), bump
+Zig Python|`[project].version` (wheel-only)|push `vX.Y.Z` tag (CI builds/publishes), bump
 npm / dual PyPI+npm|`package.json`, or Python + `version-files = ["package.json"]` with `release = "tag"`|push `vX.Y.Z` tag (OIDC CI publishes), bump
 GitHub-only|static `[project].version`, no buildable package|GitHub release + bump (no PyPI)
 
+- old setuptools projects: `ship-clean --static-version` moves the literal `__version__` from `pkg/__init__.py` to `[project].version`. Replace references with `importlib.metadata.version("distribution-name")`.
 - versions: `X.Y.Z` or `X.Y.Z.postN` only; synced copies in `version-files` (exact single-match check); version source and publisher are orthogonal (`release = "tag"` forces immediate tag handoff without waiting for CI)
 - local native wheels: `ship-rs-build` and `ship-zig-build` run `uv build --wheel` through the configured PEP 517 backend (`fastws.build_backend` stages binaries; supports `--profile dist`)
 

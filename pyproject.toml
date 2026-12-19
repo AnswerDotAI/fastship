@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fastship"
-dynamic = ["version"]
 description = "Build, test, document, and ship Python, Rust, Zig, npm, and web projects fast"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -36,6 +35,7 @@ dependencies = [
   "tomlkit>=0.13",
   "watchdog",
 ]
+version = "0.1.33"
 
 [project.optional-dependencies]
 dev = [
@@ -86,9 +86,6 @@ fastship = "fastship.skill"
 
 [project.entry-points.fastship]
 fastship = "fastship._modidx:d"
-
-[tool.setuptools.dynamic]
-version = { attr = "fastship.__version__" }
 
 [tool.setuptools]
 include-package-data = false

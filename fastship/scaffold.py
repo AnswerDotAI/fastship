@@ -120,11 +120,15 @@ def _pyproject(proj: str, desc: str, gh_org: str, classifiers: list, dev: list, 
     tv = lambda v: tomlkit.item(list(v) if isinstance(v, tuple) else v).as_string()
     fs = ["[tool.fastship]\n" + "\n".join(f"{k} = {tv(v)}" for k, v in ship.items())] if ship else []
     ep = [f'[project.entry-points.fastship]\n{pkg} = "{pkg}._modidx:d"'] if pkg else []
+    if backend=="setuptools.build_meta":
+        version = f'version = "{_NEW_VERSION}"'
+        tool = [f'[tool.setuptools.packages.find]\ninclude = ["{pkg}"]', *tool]
+    else: version = 'dynamic = ["version"]'
     return "\n\n".join([
         f"[build-system]\nrequires = {tv(requires)}\nbuild-backend = {tv(backend)}",
         f"""[project]
 name = {tv(proj)}
-dynamic = ["version"]
+{version}
 description = {tv(desc)}
 readme = "README.md"
 requires-python = ">=3.11"
@@ -136,10 +140,6 @@ dependencies = {tv(deps)}""",
         f'[project.urls]\nHomepage = {tv(url)}\nDocumentation = {tv(pages_url(gh_org, proj))}\nRepository = {tv(url)}\nIssues = {tv(f"{url}/issues")}',
         *ep, *fs, *tool,
     ]) + "\n"
-
-
-def _setuptools_tables(pkg: str) -> list[str]:
-    return [f'[tool.setuptools.dynamic]\nversion = {{ attr = "{pkg}.__version__" }}', f'[tool.setuptools.packages.find]\ninclude = ["{pkg}"]']
 
 
 def _cargo_package(proj: str, desc: str, gh_org: str, inherit: bool = False) -> str:
@@ -174,15 +174,15 @@ def _template_init_hdr(desc: str) -> str: return f"{json.dumps(desc)}\n# - title
 
 def _template_pyproject(proj_name: str, pkg_name: str, desc: str, gh_org: str, nb: bool = False) -> str:
     ship = {"lib-path": pkg_name, "to-meta": ["export"]} if nb else None
-    return _pyproject(proj_name, desc, gh_org, _PY_CLASSIFIERS, ["fastship"], _setuptools_tables(pkg_name), ship=ship, pkg=pkg_name)
+    return _pyproject(proj_name, desc, gh_org, _PY_CLASSIFIERS, ["fastship"], ship=ship, pkg=pkg_name)
 
 
-def _template_readme(proj_name: str, pkg_name: str, desc: str) -> str:
+def _template_readme(proj_name: str, desc: str) -> str:
     labels = ", ".join(f"`{o}`" for o in DEFAULT_LABEL_GROUPS)
     bump = _bash("ship-bump --part 2   # patch", "ship-bump --part 1   # minor", "ship-bump --part 0   # major")
     return _md(proj_name, desc, dict(
         Development=_bash(_PIP_DEV, "ship-test"),
-        Versioning=f"Version lives in `{pkg_name}/__init__.py` as `__version__`.\nBump it with:\n\n{bump}",
+        Versioning=f"The version is in `[project].version` in `pyproject.toml`.\nBump it with:\n\n{bump}",
         Release=f"1) Ensure your GitHub issues are labeled ({labels}).\n2) Run:\n\n{_bash('ship-release')}"))
 
 
@@ -340,7 +340,7 @@ def _template_rs_dev(test: str, build: str) -> str:
 def _template_zig_pyproject(proj_name: str, pkg_name: str, desc: str, gh_org: str, nb: bool = False) -> str:
     ship = {"wheel-only": True, **({"lib-path": pkg_name, "to-meta": ["export"]} if nb else {})}
     return _pyproject(proj_name, desc, gh_org, _PY_CLASSIFIERS, ["fastship", "cibuildwheel~=3.4", _ZIG_REQ, "pytest"],
-        _setuptools_tables(pkg_name) + [f'[tool.setuptools.package-data]\n{pkg_name} = ["_lib/*"]',
+        [f'[tool.setuptools.package-data]\n{pkg_name} = ["_lib/*"]',
             '[tool.cibuildwheel]\nbuild = "cp311-*"\nskip = "*-musllinux_* *-win32"\ntest-requires = "pytest"\ntest-command = "pytest {project}/tests"',
             '[tool.cibuildwheel.macos]\nenvironment = { MACOSX_DEPLOYMENT_TARGET = "13.0" }'],
         deps=["cffi"], requires=[_SETUPTOOLS_REQ, _ZIG_REQ], ship=ship, pkg=pkg_name)
@@ -415,9 +415,7 @@ def add(a, b): return lib.add(a, b)
 
 
 def _template_zig_init(desc: str) -> str:
-    return _template_init_hdr(desc) + f"""__version__ = "{_NEW_VERSION}"
-
-from ._ffi import add
+    return _template_init_hdr(desc) + """from ._ffi import add
 
 __all__ = ["add"]
 """
@@ -526,10 +524,10 @@ def ship_new(
     if kind == "python":
         files = {
             "pyproject.toml": _template_pyproject(proj, pkg, desc, gh_org, nb=nb),
-            "README.md": _template_readme(proj, pkg, desc),
+            "README.md": _template_readme(proj, desc),
             "CHANGELOG.md": CHANGELOG_TMPL,
             "MANIFEST.in": _template_manifest("include CHANGELOG.md"),
-            f"{pkg}/__init__.py": _template_init_hdr(desc) + f'__version__ = "{_NEW_VERSION}"\n',
+            f"{pkg}/__init__.py": _template_init_hdr(desc).rstrip() + "\n",
             ".github/workflows/ci.yml": _read_asset("templates/ci-python.yml"),
             ".github/workflows/docs.yml": docs_workflow(),
             **nb_files}

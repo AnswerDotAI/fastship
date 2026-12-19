@@ -48,7 +48,7 @@ notation: /why
 
 - `#| hide`: distracting necessities; exported `_helpers` needn't be public; `#| eval: false`: must not run, not broken; later cells can't use its state; final manual export cell: `#| hide` + `#| eval: false` + `import fastship; fastship.ship_export()`
 - `export`: cell metadata `{"nbdev": {"export": "true"}}` (in `aidialog`: `export=True`); other directives as comments; `to-meta = ["export"]` enforces on `ship-clean`
-- config: `ship.toml` or `[tool.fastship]` (not both); version via `dynamic = ["version"]` in `__init__.py` (`explanations/config.md`); default source `ship/` (explicit `ship-path` overrides)
+- config: `ship.toml` or `[tool.fastship]` (not both); Python version in `pyproject.toml` (`[project].version`), maturin version in `Cargo.toml`; default source `ship/` (explicit `ship-path` overrides)
 - CLIs hyphenated (`ship-export`, `ship-test`, `ship-docs`), Python names underscored; actions `AnswerDotAI/workflows/ship-ci`, `ship-docs`
 """
 
