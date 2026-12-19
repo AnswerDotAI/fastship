@@ -54,8 +54,10 @@ class NBProcessor:
 
     def _proc(self, proc):
         if hasattr(proc,'begin'): proc.begin()
-        for cell in self.nb.cells: self._process_cell(proc, cell)
-        if hasattr(proc,'end'): proc.end()
+        try:
+            for cell in self.nb.cells: self._process_cell(proc, cell)
+        finally:
+            if hasattr(proc,'end'): proc.end()
         self.nb.cells = [c for c in self.nb.cells if c and getattr(c,'source',None) is not None]
         for i,cell in enumerate(self.nb.cells): cell.idx_ = i
 

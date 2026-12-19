@@ -214,13 +214,20 @@ def _shell(self:exec_show_docs):
     return self.k
 
 @patch
+def end(self:exec_show_docs):
+    if self.k is not None:
+        self.k.close()
+        self.k = None
+
+@patch
 def __call__(self:exec_show_docs, cell):
     if self.eligible is None or not self.eligible(cell): return
     k = self._shell()
     k.cell(cell)
-    if (e := k.exc):
+    if (e := k.exc) is not None:
         title = self.fm.get('title', '')
         raise Exception(f"Error{' in notebook: '+title if title else ''} in cell {cell.idx_} :\n{cell.source}\n{type(e).__name__}: {e}") from e
+
 
 # %% #4b450cff
 class FilterDefaults:

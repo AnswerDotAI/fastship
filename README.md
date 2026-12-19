@@ -11,7 +11,7 @@ Build, test, document, and ship Python, Rust, Zig, npm, and web projects fast
 Write notebooks, `.py` modules, Markdown, or `.qmd` freely in one repo — with no Quarto or Jupyter server required for docs or tests.
 
 - **Built-in static sites &amp; blogs** rendered directly in Python with `mdhtml` and Pagefind search, RSS feeds, Markdown (`.md`) copies, `llms.txt`, automatic symbol doclinks, and one-command GitHub Pages setup (`ship-pages`)
-- **Unified testing (`ship-test`)** running notebook lessons, literate `.py` ```` ```{python} ```` docstring examples (`execnb.minipy`), and `pytest` in one command
+- **Unified testing (`ship-test`)** running notebook lessons, literate `.py` ```` ```{python} ```` docstring examples (`ipycore`), and `pytest` in one command
 - **Fast local &amp; CI releases** using `uv build` and `uv publish` locally for pure Python packages, and tag-triggered GitHub Actions CI for Rust/maturin, Zig, and npm
 - **Flexible authoring** mixing plain `.py` modules, literate Jupyter notebooks (with cell-ID two-way `ship-sync` to your editor), Markdown, and `.qmd` in the same repo
 - **Git-friendly notebooks** with `ship-clean`, `ship-diff` / `ship-diff-driver`, and `ship-merge` stripping metadata noise and resolving merge conflicts cleanly
