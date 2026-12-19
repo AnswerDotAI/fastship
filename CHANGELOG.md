@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.33
+
+### New Features
+
+- Add ship-clean --static-version and use static versions for new Python projects ([#77](https://github.com/AnswerDotAI/fastship/pull/77)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.32
 
 ### New Features
