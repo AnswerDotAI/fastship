@@ -15,7 +15,8 @@ from fastcore.script import *
 from fastcore.basics import *
 from fastcore.imports import *
 from fastcore.nbio import *
-from fastcore.pyparse import parse_py, patch_targets
+from fastcore.pyparse import PySource, parse_py, patch_targets
+from fastcore.tools import replace_spans
 
 import ast
 
@@ -67,23 +68,21 @@ def relative_import(name, fname, level=0):
 
 # %% #655d3b95
 def update_import(source, tree, libname, f=relative_import):
-    if not tree: return
+    "Return source with each top-level import-from module rewritten by `f`."
     imps = L(tree).filter(risinstance(ast.ImportFrom))
-    if not imps: return
-    src = source.splitlines(True)
-    for imp in imps:
-        nmod = f(imp.module, libname, imp.level)
-        lin = imp.lineno-1
-        end = imp.end_col_offset if imp.end_lineno==imp.lineno else None
-        sec = src[lin][imp.col_offset:end]
-        newsec = re.sub(f"(from +){re.escape('.'*imp.level + (imp.module or ''))}", fr"\g<1>{nmod}", sec, count=1)
-        src[lin] = src[lin][:imp.col_offset] + newsec + ('' if end is None else src[lin][end:])
-    return src
+    if not imps: return source
+    src = PySource(source)
+    def edit(imp):
+        a,b = src.span(imp)
+        old = '.'*imp.level + (imp.module or '')
+        new = f(imp.module, libname, imp.level)
+        return (a,b), re.sub(fr"^(from\s+){re.escape(old)}", fr"\g<1>{new}", source[a:b])
+    return replace_spans(source, map(edit, imps))
 
 @patch
 def import2relative(cell:NbCell, libname):
     src = update_import(cell.source, cell.parsed_(), libname)
-    if src: cell.set_source(src)
+    if src != cell.source: cell.source = src
 
 # %% #5bff9d71
 def _retr_mdoc(cells, nb_path=None):

@@ -289,7 +289,7 @@ class Release:
     async def release(self) -> "Release":
         "Tag and create a GitHub release for `cfg.version` at the current pushed commit."
         notes = dict(generate_release_notes=True) if self.cfg.gh_only else dict(body=self.latest_notes())
-        default = (await self.gh.repos.get()).default_branch
+        default = await self.gh.default_branch()
         latest = "true" if _release_branch() == default else "false"
         await self.gh.create_release(self.cfg.version, branch=_release_head(), make_latest=latest, **notes)
         return self

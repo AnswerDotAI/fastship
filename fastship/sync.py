@@ -50,8 +50,7 @@ _re_cell_id = re.compile(r'^# %% #\S+', re.M)
 def _to_absolute(code, py_path, lib_dir):
     if not _re_import.search(code): return code
     rel_dir = str(Path(py_path).resolve().relative_to(Path(lib_dir).resolve()).parent)
-    res = update_import(code, ast.parse(code).body, rel_dir, absolute_import)
-    return ''.join(res) if res else code
+    return update_import(code, ast.parse(code).body, rel_dir, absolute_import)
 
 def _update_nb(nb_path, cells, lib_dir):
     nb = read_nb(nb_path)
