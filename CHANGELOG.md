@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.36
+
+### Bug Fixes
+
+- Fix import rewriting after Unicode characters and earlier imports on the same line ([#80](https://github.com/AnswerDotAI/fastship/pull/80)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.35
 
 ### Bug Fixes
