@@ -196,6 +196,7 @@ target/
 dist/
 build/
 _docs/
+meta/
 .venv/
 venv/
 .env
