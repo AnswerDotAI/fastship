@@ -35,7 +35,7 @@ dependencies = [
   "tomlkit>=0.13",
   "watchdog",
 ]
-version = "0.1.38"
+version = "0.1.39"
 
 [project.optional-dependencies]
 dev = [
