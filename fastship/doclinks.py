@@ -75,39 +75,33 @@ def _lineno(sym: str, fname: str) -> int | None:
         sym = sym.split('.', 1)[1]
 
 
-def _qual_sym(s, settings: dict, local: bool = False):
-    if not isinstance(s, tuple): return s
-    nb, py = s
-    if local: nb = '/' + nb.lstrip('/')
-    else:
-        nbbase = urljoin(settings['doc_host'].rstrip('/') + '/', settings['doc_baseurl'])
-        nb = urljoin(nbbase.rstrip('/') + '/', nb)
-    gh = urljoin(settings['git_url'].rstrip('/') + '/', f'blob/{settings["branch"]}/{py}') if settings.get('git_url') and py else ''
-    return nb, py, gh
-
-
-def _qual_mod(mod_d: dict, settings: dict, local: bool = False) -> dict:
-    return {sym: _qual_sym(s, settings, local=local) for sym, s in mod_d.items()}
-
-
-def _qual_syms(entries: dict, local: bool = False) -> dict:
+def _qual_syms(entries: dict, local: bool) -> dict:
     settings = entries['settings']
     if not local and 'doc_host' not in settings: return entries
-    return {'syms': {mod: _qual_mod(d, settings, local=local) for mod, d in entries['syms'].items()}, 'settings': settings}
+
+    def qualify(s):
+        if not isinstance(s, tuple): return s
+        nb,py = s
+        if local: nb = '/' + nb.lstrip('/')
+        else:
+            base = urljoin(settings['doc_host'].rstrip('/') + '/', settings['doc_baseurl'])
+            nb = urljoin(base.rstrip('/') + '/', nb)
+        gh = urljoin(settings['git_url'].rstrip('/') + '/', f'blob/{settings["branch"]}/{py}') if settings.get('git_url') and py else ''
+        return nb,py,gh
+
+    syms = {mod:{name:qualify(v) for name,v in d.items()} for mod,d in entries['syms'].items()}
+    return {'syms': syms, 'settings': settings}
 
 
 def _local_extra(extra: dict) -> dict:
-    def _norm(v):
-        if isinstance(v, tuple):
-            u = v[0]
-            if isinstance(u, str) and u and not u.startswith(('http://', 'https://', '/', '#')): u = '/' + u
-            return (u, *v[1:])
-        if isinstance(v, str) and v and not v.startswith(('http://', 'https://', '/', '#')): return '/' + v
-        return v
+    def _url(u):
+        if isinstance(u, str) and u and not u.startswith(('http://', 'https://', '/', '#')): return '/' + u
+        return u
+    def _norm(v): return (_url(v[0]), *v[1:]) if isinstance(v, tuple) else _url(v)
     return {mod: {k: _norm(v) for k, v in d.items()} for mod, d in extra.items()}
 
 
-def _strip_mod_syms(mod_syms_d: dict, skip_mods: set = ()) -> dict:
+def _strip_mod_syms(mod_syms_d: dict, skip_mods: set) -> dict:
     stripped = {}
     for mod, dets in mod_syms_d.items():
         if mod in skip_mods: continue
@@ -303,33 +297,32 @@ def patch_name(o):
     nms = [f'{t}.{o.name}' for t in ts]
     return nms[0] if len(nms) == 1 else nms
 
-def _iter_py_cells(p):
-    "Yield cells from an exported Python file."
-    p = Path(p)
-    cells = p.read_text(encoding='utf-8').split("\n# %% ")
-    m = _RE_SRC_NB.search(cells[0]) if cells else None
-    default_nb = m.group(1) if m else ''
-    for cell in cells[1:]:
-        top, _, code = cell.partition('\n')
+def _py_cells(p, txt):
+    "Return the source notebook name and (cell ID, code) pairs from one exported module."
+    header, *blocks = txt.split("\n# %% ")
+    m = _RE_SRC_NB.search(header)
+    cells = []
+    for block in blocks:
+        top, _, code = block.partition('\n')
         parts = top.split()
         if parts and parts[0] == 'auto': continue
-        if len(parts) == 1 and parts[0].startswith('#') and default_nb: nb, cell_id = default_nb, parts[0][1:]
-        else: raise ValueError(f"Cell ID required but not found in '{p}' at:\n```\n# %% {top}\n```\nRun `ship-export` to regenerate .py files with cell IDs.")
-        nb_path = (p.parent/nb).resolve()
-        if code.endswith('\n'): code = code[:-1]
-        yield AttrDict(nb=nb, cell_id=cell_id, code=code, nb_path=nb_path, py_path=p.resolve())
+        if not m or len(parts) != 1 or not parts[0].startswith('#'):
+            raise ValueError(f"Cell ID required but not found in '{p}' at:\n```\n# %% {top}\n```\nRun `ship-export` to regenerate .py files with cell IDs.")
+        cells.append((parts[0][1:], code.removesuffix('\n')))
+    return m.group(1) if m else '', cells
 
 def _get_modidx(py_path: Path, code_root: Path, ship_path: Path) -> dict:
     "Get module symbol index for an exported Python source file."
-    rel_name = py_path.resolve().relative_to(code_root).as_posix()
-    mod_name = '.'.join(rel_name.rpartition('.')[0].split('/'))
+    nb, cells = _py_cells(py_path, py_path.read_text(encoding='utf-8'))
+    if not cells or 'auto' in nb: return {}
+    rel = py_path.resolve().relative_to(code_root)
+    mod_name = '.'.join(rel.with_suffix('').parts)
+    loc = nbpath2html((py_path.parent/nb).resolve().relative_to(ship_path)).as_posix()
     d = {}
-    for cell in _iter_py_cells(py_path):
-        if 'auto' in cell.nb: continue
-        loc = nbpath2html(cell.nb_path.relative_to(ship_path))
-        def _stor(nm):
-            for n in L(nm): d[f'{mod_name}.{n}'] = (f'{loc.as_posix()}#{n.lower()}', rel_name)
-        m = parse_py(cell.code)
+    def _stor(nm):
+        for n in L(nm): d[f'{mod_name}.{n}'] = (f'{loc}#{n.lower()}', rel.as_posix())
+    for _,code in cells:
+        m = parse_py(code)
         for sym in m.defs: _stor(patch_name(sym))
         for cls in m.classes:
             for sub in cls.defs: _stor(sub.qualname)

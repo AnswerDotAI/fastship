@@ -21,7 +21,7 @@ from pyskills.core import _first_para, _fmt_sect, _mod_docstr, norm_docs
 
 from .config import _index_mdoc, _parse_order, docs_base_url, get_config, nbpath2html, page_nm, read_ship_cfg, ship_src_dir
 from .doclinks import _RE_SRC_NB, write_pkg_docs
-from .pydocs import py_frontmatter
+from .pydocs import _py_frontmatter
 
 __all__ = ['doc_meta', 'docs_tree', 'parse_skill', 'pkg_llms', 'project_llms', 'sync_pkg_docs', 'llms_cli']
 
@@ -41,7 +41,7 @@ def _meta_tuple(meta: dict, title_default: str, has_body: bool) -> tuple[str, st
     return str(meta.get('title') or title_default), str(meta.get('description') or ''), float('inf') if o is None else o, has_body
 
 
-def _md_meta(text: str, title_default: str = '') -> tuple[str, str, float, bool]:
+def _md_meta(text: str, title_default: str) -> tuple[str, str, float, bool]:
     meta, body = frontmatter(text)
     if 'title' not in meta: meta = md_frontmatter(body) | meta
     return _meta_tuple(meta, title_default, bool(body.strip()) or 'listing' in meta)
@@ -54,7 +54,7 @@ def doc_meta(
     p = Path(path)
     if p.suffix == '.py':
         m = parse_py_file(p, safe=True)
-        meta = py_frontmatter(m.source) if m and m.source else {}
+        meta = _py_frontmatter(m.source, m.node) if m and m.source else {}
         if 'description' not in meta and m and m.doc: meta['description'] = _first_para(m.doc)
         return _meta_tuple(meta, p.stem, bool(m))
     if p.suffix == '.ipynb':

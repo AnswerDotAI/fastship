@@ -57,8 +57,7 @@ def _ensure_pkg_inits(py_file:Path, lib_path:Path) -> list[Path]:
 # %% #76717e36
 def _has_code_export(cells): return any(o.cell_type=='code' and 'exportd' not in o.directives_ for o in cells)
 
-def _nb_export(nbname, lib_path=None, procs=None, name=None, mod_maker=ModuleMaker, debug=False, solo_nb=False, owners=None):
-    if lib_path is None: lib_path = _default_lib_path()
+def _nb_export(nbname, lib_path, procs, name=None, mod_maker=ModuleMaker, debug=False, solo_nb=False, owners=None):
     exp = ExportModuleProc()
     NBProcessor(nbname, [exp]+L(procs), debug=debug).process()
     if not _has_code_export(exp.cells): return []
@@ -84,6 +83,7 @@ def nb_export(
     solo_nb:bool=False # Export single notebook outside of a fastship project.
 ):
     "Create a module from a notebook"
+    if lib_path is None: lib_path = _default_lib_path()
     return _nb_export(nbname, lib_path, procs, name, mod_maker, debug, solo_nb)
 
 # %% #f7ce4b21
@@ -128,11 +128,11 @@ def ship_export(
     cfg = get_config(target)
     single = target if target and target.is_file() else None
     with working_directory(cfg.root):
-        proc_objs = _export_procs(procs, cfg)
-        if single: changed = nb_export(single, procs=proc_objs)
+        proc_objs,lib_path = _export_procs(procs, cfg),_default_lib_path(cfg)
+        if single: changed = nb_export(single, lib_path, proc_objs)
         else:
             src = cfg.ship_path if target in (None, cfg.root) else target
             files = nbglob(path=src, as_path=True, **kwargs).sorted('name') if src and src.exists() else []
             owners = {}
-            changed = [p for f in files for p in _nb_export(f, procs=proc_objs, owners=owners)]
+            changed = [p for f in files for p in _nb_export(f, lib_path, proc_objs, owners=owners)]
         return [*changed, *_refresh_project(cfg, single)]

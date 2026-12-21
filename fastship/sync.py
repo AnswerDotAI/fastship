@@ -12,10 +12,10 @@ from pathlib import Path
 
 from fastcore.nbio import read_nb, write_nb
 from fastcore.script import call_parse
-from fastcore.xtras import globtastic, groupby
+from fastcore.xtras import globtastic
 
 from .config import get_config
-from .doclinks import _RE_SRC_NB, _iter_py_cells
+from .doclinks import _RE_SRC_NB, _py_cells
 from .maker import update_import
 
 __all__ = ['absolute_import', 'ship_update']
@@ -52,26 +52,24 @@ def _to_absolute(code, py_path, lib_dir):
     rel_dir = str(Path(py_path).resolve().relative_to(Path(lib_dir).resolve()).parent)
     return update_import(code, ast.parse(code).body, rel_dir, absolute_import)
 
-def _update_nb(nb_path, cells, lib_dir):
+def _update_mod(py_path, lib_dir):
+    py_path = Path(py_path)
+    try: txt = py_path.read_text(encoding='utf-8')
+    except OSError: return
+    if not (_RE_SRC_NB.search(txt) and _re_cell_id.search(txt)): return
+    name, cells = _py_cells(py_path, txt)
+    if not cells: return
+    nb_path = (py_path.parent/name).resolve()
     nb = read_nb(nb_path)
-    nb_cells_by_id = {c['id']: c for c in nb.cells if c.get('id')}
+    nb_cells_by_id = {c.id:c for c in nb.cells if c.get('id')}
     changed = False
-    for cell in cells:
-        assert cell.nb_path == nb_path
-        nbcell = nb_cells_by_id.get(cell.cell_id)
-        if nbcell is None: raise ValueError(f"Cell ID '{cell.cell_id}' not found in notebook '{nb_path}'")
+    for cell_id,code in cells:
+        nbcell = nb_cells_by_id.get(cell_id)
+        if nbcell is None: raise ValueError(f"Cell ID '{cell_id}' not found in notebook '{nb_path}'")
         dirs,_ = nbcell._partition()
-        src = ''.join(dirs) + _to_absolute(cell.code, cell.py_path, lib_dir)
+        src = ''.join(dirs) + _to_absolute(code, py_path, lib_dir)
         if nbcell.source != src: nbcell.source,changed = src,True
     if changed: write_nb(nb, nb_path)
-
-def _update_mod(py_path, lib_dir):
-    for nb_path,cells in groupby(_iter_py_cells(py_path), 'nb_path').items(): _update_nb(nb_path, cells, lib_dir)
-
-def _has_cell_origins(p):
-    try: txt = Path(p).read_text(encoding='utf-8')
-    except OSError: return False
-    return bool(_RE_SRC_NB.search(txt) and _re_cell_id.search(txt))
 
 @call_parse(pos=['fname'])
 def ship_update(fname:str=None): # Python file or directory to sync back to its source notebook(s)
@@ -84,5 +82,5 @@ def ship_update(fname:str=None): # Python file or directory to sync back to its 
     cfg = get_config(fname)
     target = Path(fname).expanduser().resolve() if fname else cfg.lib_path
     if target == cfg.root: target = cfg.lib_path
-    files = globtastic(target, file_glob='*.py', skip_folder_re='^[_.]').filter(_has_cell_origins)
+    files = globtastic(target, file_glob='*.py', skip_folder_re='^[_.]')
     files.map(_update_mod, lib_dir=cfg.lib_path.parent)

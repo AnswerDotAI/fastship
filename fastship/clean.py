@@ -125,38 +125,27 @@ def process_write(
 Set `to_meta = ["export"]` in `ship.toml` or under `[tool.fastship]` in `pyproject.toml` to move listed directives from `#|` comments to cell metadata on every clean.
 """
 
-def _cmt_dirs(cell):
-    "Comment directives in `cell` as `{name: value}`, plus the partitioned `(dirs, code)` lines."
+def _to_meta(cell, names):
+    "Move comment directives in `names` to the cell's `nbdev` metadata key."
     dirs,code = cell._partition()
-    return dict(t for t in (_directive(s, cell.lang_) for s in dirs) if t),dirs,code
-
-def _rm_dir_lines(cell, dirs, code, names):
-    "Rewrite `cell` source without the directive lines in `names`."
-    keep = [o for o in dirs if (t := _directive(o, cell.lang_)) is None or t[0] not in names]
+    move,keep = {},[]
+    for line in dirs:
+        d = _directive(line, cell.lang_)
+        if d and d[0] in names: move[d[0]] = d[1]
+        else: keep.append(line)
+    if not move: return
+    cell.setdefault('metadata', {}).setdefault('nbdev', {}).update({k:_unparse_dir(v) for k,v in move.items()})
     while keep and not keep[0].strip(): keep.pop(0)
     cell.set_source(''.join(keep + code))
 
-def _to_meta(cell, names):
-    "Move comment directives in `names` to the cell's `nbdev` metadata key."
-    cmts,dirs,code = _cmt_dirs(cell)
-    move = {k:v for k,v in cmts.items() if k in names}
-    if not move: return
-    cell.setdefault('metadata', {}).setdefault('nbdev', {}).update({k:_unparse_dir(v) for k,v in move.items()})
-    _rm_dir_lines(cell, dirs, code, move)
-
-def _split_names(x): return x.split() if isinstance(x, str) else list(x or ())
-
-def _dir_moves(nb, to_meta=None):
-    "Move listed comment directives in `to_meta` to cell metadata in place."
-    nbo = dict2nb(nb)
-    names = _split_names(to_meta)
-    for c in nbo.cells: _to_meta(c, names)
-    nb['cells'] = nb2dict(nbo)['cells']
-
 def _ship_clean(nb, path=None, clear_all=None, repair=True, to_meta=None):
     cfg = get_config(path)
-    to_m = _split_names(cfg.get("to_meta") if to_meta is None else to_meta)
-    if to_m: _dir_moves(nb, to_m)
+    names = cfg.get("to_meta") if to_meta is None else to_meta
+    names = names.split() if isinstance(names, str) else list(names or ())
+    if names:
+        nbo = dict2nb(nb)
+        for c in nbo.cells: _to_meta(c, names)
+        nb['cells'] = nb2dict(nbo)['cells']
     clean_nb(nb, clear_all or cfg.clear_all, cfg.get("allowed_metadata_keys") or [],
         cfg.get("allowed_cell_metadata_keys") or [], cfg.clean_ids, repair=repair)
 
