@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.38
+
+### New Features
+
+- Share notebook frontmatter discovery with Fastcore ([#82](https://github.com/AnswerDotAI/fastship/pull/82)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.37
 
 ### Bug Fixes
