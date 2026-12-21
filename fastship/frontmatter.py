@@ -17,16 +17,9 @@ def extract_nb_frontmatter(
     strip:bool=False # Clear consumed frontmatter cells' `source` in place?
 ) -> dict:
     "Extract combined YAML and Markdown frontmatter from `nb`, optionally clearing consumed cells."
-    fm = dict(getattr(nb, 'frontmatter_', None) or {})
-    for i, cell in enumerate(nb.cells):
-        if not (s := cell.get('source')): continue
-        ct = cell.cell_type
-        if ct=='raw' or (ct=='markdown' and i==0 and s.lstrip().startswith('---')): d = cell_frontmatter(s)
-        elif ct=='markdown' and 'title' not in fm: d = md_frontmatter(s)
-        else: continue
-        if d:
-            fm.update(d)
-            if strip: cell.source = None
+    fm,used = frontmatter_cells(nb, getattr(nb, 'frontmatter_', None))
+    if strip:
+        for i in used: nb.cells[i].source = None
     return fm
 
 class FrontmatterProc(Processor):
