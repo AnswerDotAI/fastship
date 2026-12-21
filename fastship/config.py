@@ -31,6 +31,7 @@ from collections.abc import Callable
 import ast, importlib, json, re, shlex, sys, subprocess, tomllib
 import tomlkit
 from dataclasses import dataclass, field
+from itertools import dropwhile
 from typing import Literal
 from urllib.parse import urlparse, urlsplit
 
@@ -325,17 +326,6 @@ def version_source(cfg: ShipConfig) -> tuple[str, Callable]:
     raise CliError(f"No package manifest found at {cfg.root}; nothing to bump.")
 
 
-def _bump(old: str, write, version_files: list[Path] = (), part: int = None, unbump: bool = False) -> str:
-    "Bump `old`, write the new version with `write`, and replace `old` in each of `version_files`, printing both versions."
-    print(f"Old version: {old}")
-    new = bump_version(old, part=part, unbump=unbump)
-    copies = version_copies(old, version_files)
-    write(new)
-    for p, text in copies.items(): p.write_text(text.replace(old, new), encoding="utf-8")
-    print(f"New version: {new}")
-    return new
-
-
 def _uses_init_version(cfg):
     if nested_idx(cfg.data, 'build-system', 'build-backend')!='setuptools.build_meta': return False
     if nested_idx(cfg.data, 'project', 'dynamic')!=['version']: return False
@@ -370,7 +360,13 @@ def bump_cfg(
     old, write = version_src or version_source(cfg)
     if _uses_init_version(cfg):
         print("Warning: Versioning via __version__ is deprecated. Update any references to __version__ and run ship-clean --static-version.", file=sys.stderr)
-    return _bump(old, write, cfg.version_files, part=part, unbump=unbump)
+    print(f"Old version: {old}")
+    new = bump_version(old, part=part, unbump=unbump)
+    copies = version_copies(old, cfg.version_files)
+    write(new)
+    for p, text in copies.items(): p.write_text(text.replace(old, new), encoding="utf-8")
+    print(f"New version: {new}")
+    return new
 
 
 @call_parse
@@ -489,7 +485,7 @@ def parse_repo(
     return g_owner, repo or g_repo
 
 
-def _proj_data(root: str | Path, data: dict = None, ship: dict = None) -> tuple[Path, dict, dict]:
+def _proj_data(root: str | Path, data: dict, ship: dict) -> tuple[Path, dict, dict]:
     root = Path(root).expanduser().resolve()
     if data is None and (root / PYPROJ).is_file(): data = (root / PYPROJ).read_toml()
     if ship is None: ship, _ = read_ship_cfg(root, data)
@@ -665,18 +661,14 @@ def _index_mdoc(idx) -> str:
     if not idx: return ""
     nb = idx if isinstance(idx, dict) else (read_nb(idx) if Path(idx).exists() else None)
     if not nb: return ""
-    docs = []
-    for c in nb.cells:
-        if not ({"export", "exportd"} & set(c.directives)): continue
-        lines = c.source.splitlines()
-        n = 0
-        while n < len(lines) and lines[n].startswith("#|"): n += 1
-        body = "\n".join(lines[n:]).strip()
-        if body: docs.append(body if c.cell_type == "markdown" else fenced(body, "python"))
-    return "\n\n".join(docs)
+    def section(c):
+        if not {"export", "exportd"}.intersection(c.directives): return
+        body = "\n".join(dropwhile(lambda s:s.startswith("#|"), c.source.splitlines())).strip()
+        if body: return body if c.cell_type == "markdown" else fenced(body, "python")
+    return "\n\n".join(filter(None, map(section, nb.cells)))
 
 
-def _set_init_mdoc(txt: str, intro: str, desc: str = "") -> str | None:
+def _set_init_mdoc(txt: str, intro: str, desc: str) -> str | None:
     if not intro: return None
     m = parse_py(txt)
     rest = "".join(txt.splitlines(keepends=True)[m.doc_node.end_lineno:]) if m.doc_node else txt

@@ -250,13 +250,12 @@ def sidebar_items(self:Site):
 
 # %% #692d2c54
 def _navlist(items, page, expanded=False):
-    links = []
-    for o in items:
+    def link(o):
         item = o['text']
         if href := o.get('href'): item = A(item, href=_href(href, page), aria_current='page' if href.lstrip('/')==page.dest else None)
         if children := o.get('children'): item = Details(Summary(item), Ul(*_navlist(children, page, expanded)), open=expanded)
-        links.append(Li(item))
-    return links
+        return Li(item)
+    return [link(o) for o in items]
 
 @patch
 def navigation(
@@ -325,11 +324,12 @@ def _synth_proj_pages(proj, r, pages, settings, md=None):
     if any(str(Path(p.rel).parent) == 'api' for p in pages) and not any(p.rel.startswith('api/index.') for p in pages):
         pages.append(Page('api/index.md', '---\ntitle: API\norder: 900\n---\n'))
 
-def _proj_specs(proj, pkg_path, docs_dir, excl, data, api_dir=None):
+def _proj_specs(proj, pkg_path, docs_dir, excl, data, api_dir):
+    if not pkg_path: return [], {}, {}
     from fastship.llms import _nb_mod_urls
     from fastship.pydocs import py_page_specs
-    specs, mod_pages, py_urls = py_page_specs(proj, pkg_path, docs_dir=docs_dir, excl=excl, data=data, api_dir=api_dir) if pkg_path else ([], {}, {})
-    return specs, mod_pages, {**(_nb_mod_urls(pkg_path, docs_dir) if pkg_path and docs_dir else {}), **py_urls}
+    specs, mod_pages, py_urls = py_page_specs(proj, pkg_path, docs_dir=docs_dir, excl=excl, data=data, api_dir=api_dir)
+    return specs, mod_pages, _nb_mod_urls(pkg_path, docs_dir) | py_urls
 
 def discover_project_pages(proj, docs_dir=None, pkg_path=None, excl=None, data=None, settings=None):
     "Discover all project pages (content, uncovered `.py` API pages, and synthetic indexes) and `mod_urls` without executing or importing."

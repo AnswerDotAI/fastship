@@ -164,12 +164,9 @@ def _write_readme(cfg, path, contributing, force, chk_time=False):
     from .pages import DocProc, ipynb2md
     from .site import _local_libs
     nbname = cfg.contributing_nb if contributing else cfg.readme_nb
-    src = None
-    if path and (p := Path(path).expanduser().resolve()).is_file() and p.suffix == '.ipynb': src = p
-    else:
-        cands = [Path(path).expanduser().resolve()/nbname] if path else []
-        if cfg.ship_path: cands.append(cfg.ship_path/nbname)
-        src = first(c for c in cands if c.is_file())
+    p = Path(path).expanduser().resolve() if path else None
+    if p and p.is_file() and p.suffix=='.ipynb': src = p
+    else: src = first(d/nbname for d in (p, cfg.ship_path) if d and (d/nbname).is_file())
     if not src: return
     dest = cfg.root/('CONTRIBUTING.md' if contributing else 'README.md')
     if chk_time and dest.exists() and dest.stat().st_mtime >= src.stat().st_mtime: return

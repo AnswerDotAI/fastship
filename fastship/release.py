@@ -28,18 +28,18 @@ from .config import DEFAULT_LABEL_GROUPS, ShipConfig, branch as default_branch, 
 CHANGELOG_MARKER = "<!-- do not remove -->\n"
 CHANGELOG_TMPL = f"# Release notes\n\n{CHANGELOG_MARKER}"
 
-def _get_token(root: Path = None) -> str | None:
+def _get_token(root: Path) -> str | None:
     "Find GitHub token from env vars or a `./token` file."
     if tok := os.getenv("FASTSHIP_TOKEN"): return tok
-    for p in ([root / "token"] if root else []) + [Path("token")]:
+    for p in root / "token", Path("token"):
         if p.exists(): return p.read_text(encoding="utf-8").strip()
     return os.getenv("GITHUB_TOKEN")
 
 
-def _gh_api(owner: str = None, repo: str = None, token: str = None, root: Path = None):
+def _gh_api(token: str, root: Path, owner: str = None, repo: str = None):
     "Return an authenticated `GhApi` for `owner`/`repo`, inferring from `repo` or git `origin` when omitted."
     from ghapi.core import GhApi
-    if root: root = Path(root).expanduser()
+    root = Path(root).expanduser()
     if not owner: owner, repo = parse_repo(repo, root)
     if not owner or not repo: raise CliError("Could not infer GitHub owner/repo. Pass --repo OWNER/REPO or set a git remote `origin`.")
     token = token or _get_token(root)
@@ -167,14 +167,14 @@ def _commit_artifacts(root: Path, paths: list[Path], msg: str = "update generate
     if rels and g.diff("--cached", "--name-only", "--", *rels).strip(): g.commit("--only", "-m", msg, "--", *rels)
 
 
-def _build_dist(cfg, wheel_only: bool = False, quiet: bool = False):
+def _build_dist(cfg, wheel_only: bool, quiet: bool = False):
     cmd = ["uv", "build", "--clear", "--out-dir", str(Path(cfg.root) / "dist")]
     if wheel_only or getattr(cfg, "wheel_only", False): cmd.append("--wheel")
     if quiet: cmd.append("--quiet")
     subprocess.run(cmd, cwd=cfg.root, check=True)
 
 
-def _upload_dist(root: Path = Path("."), quiet: bool = False, verbose: bool = False):
+def _upload_dist(root: Path, verbose: bool, quiet: bool = False):
     dist = Path(root) / "dist"
     files = sorted(str(p) for p in dist.iterdir() if p.is_file() and p.name.endswith((".whl", ".tar.gz"))) if dist.is_dir() else []
     if not files: raise CliError(f"No built distributions found in {dist}")
@@ -184,20 +184,20 @@ def _upload_dist(root: Path = Path("."), quiet: bool = False, verbose: bool = Fa
     subprocess.run([*cmd, *files], cwd=root, env={**os.environ, **_pypirc_auth()}, check=True)
 
 
-async def _prepare_release(rel, no_changelog: bool = False, no_editor: bool = False, yes: bool = False):
+async def _prepare_release(rel, no_changelog: bool, no_editor: bool, yes: bool):
     if rel.cfg.gh_only: no_changelog = no_editor = True
     if not no_changelog: await rel.changelog()
     if not no_editor: subprocess.run([os.environ.get("EDITOR", "nano"), rel.changefile])
     if not yes and not input("Make release now? (y/n) ").lower().startswith("y"): sys.exit(1)
 
 
-def _commit_release(root: Path = Path(".")):
+def _commit_release(root: Path):
     g = Git(root, raise_exc=True)
     if g.status(porcelain=True, untracked_files="no").strip(): g.commit("-am", "release")
     g.push()
 
 
-def _bump_and_push(cfg: ShipConfig, version_src=None):
+def _bump_and_push(cfg: ShipConfig, version_src):
     "Bump `cfg`'s version, then commit and push it with a message that skips GitHub Actions `push` workflows."
     bump_cfg(cfg, version_src=version_src)
     g = Git(cfg.root, raise_exc=True)
@@ -246,7 +246,7 @@ class Release:
         self.changefile = self.cfg.changelog_file
         self.groups = DEFAULT_LABEL_GROUPS
         os.chdir(self.cfg.root)
-        self.gh = _gh_api(owner, repo, token, self.cfg.root)
+        self.gh = _gh_api(token, self.cfg.root, owner, repo)
 
     async def _issues(self, label: str):
         its = await self.gh.issues.list_for_repo(state="closed", sort="created", since=self.commit_date, labels=label)

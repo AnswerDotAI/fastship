@@ -46,7 +46,7 @@ def _slug(name: str, sep: str = "_", lower: bool = False) -> str:
     return f"pkg{sep}{s}" if s[0].isdigit() else s
 
 
-def _names(name: str, package: str = None) -> tuple[str, str]:
+def _names(name: str, package: str) -> tuple[str, str]:
     dist = _slug(name, "-", lower=True)
     return dist, package or _slug(dist)
 
@@ -63,7 +63,7 @@ def _authors_toml(proj_name: str) -> str:
 def _read_asset(name: str) -> str: return importlib.resources.files("fastship").joinpath(*Path(name).parts).read_text(encoding="utf-8")
 
 
-def _scaffold(root: Path, files: dict, force: bool = False) -> Path:
+def _scaffold(root: Path, files: dict, force: bool) -> Path:
     root = root.expanduser()
     if root.exists():
         if not force: raise FileExistsError(f"{root} already exists (use force=True to overwrite)")
@@ -100,7 +100,7 @@ def _nb_json(cells: list) -> str:
     return nb2str(new_nb(cells)) + "\n"
 
 
-def _starter_nbs(proj: str, pkg: str, desc: str) -> dict[str, str]:
+def _starter_nbs(proj: str, desc: str) -> dict[str, str]:
     from fastcore.nbio import mk_cell
     idx = [mk_cell(f"# {proj}\n\n> {desc}", "markdown"),
         mk_cell(f"## Install\n\n```bash\npip install {proj}\n```", "markdown")]
@@ -112,18 +112,36 @@ def _starter_nbs(proj: str, pkg: str, desc: str) -> dict[str, str]:
     return {"ship/index.ipynb": _nb_json(idx), "ship/00_core.ipynb": _nb_json(core)}
 
 
-def _pyproject(proj: str, desc: str, gh_org: str, classifiers: list, dev: list, tool: list = (),
-    deps: list = (), requires: list = (_SETUPTOOLS_REQ,), backend: str = "setuptools.build_meta",
-    license: str = None, ship: dict = None, extras: dict = None, pkg: str = None) -> str:
+def _pyproject(proj, pkg, desc, gh_org, nb, kind) -> str:
     import tomlkit
     url = gh_url(gh_org, proj)
-    tv = lambda v: tomlkit.item(list(v) if isinstance(v, tuple) else v).as_string()
+    tv = lambda v: tomlkit.item(v).as_string()
+    ship = {"wheel-only": True} if kind=="zig" else {}
+    if nb: ship.update({"lib-path": f"python/{pkg}" if kind=="maturin" else pkg, "to-meta": ["export"]})
     fs = ["[tool.fastship]\n" + "\n".join(f"{k} = {tv(v)}" for k, v in ship.items())] if ship else []
-    ep = [f'[project.entry-points.fastship]\n{pkg} = "{pkg}._modidx:d"'] if pkg else []
-    if backend=="setuptools.build_meta":
-        version = f'version = "{_NEW_VERSION}"'
-        tool = [f'[tool.setuptools.packages.find]\ninclude = ["{pkg}"]', *tool]
-    else: version = 'dynamic = ["version"]'
+    ep = f'[project.entry-points.fastship]\n{pkg} = "{pkg}._modidx:d"'
+    deps = []
+    if kind=="maturin":
+        requires,backend = [_MATURIN_REQ, _FASTWS_REQ],"fastws.build_backend"
+        version,license = 'dynamic = ["version"]', f'{{text = "{_LICENSE}"}}'
+        classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: Implementation :: CPython"]
+        extras = dict(test=[_FASTWS_REQ, "pytest"], dev=["fastship", _MATURIN_REQ, f"{proj}[test]"])
+        tool = [f'[tool.maturin]\nmanifest-path = "py/Cargo.toml"\npython-source = "python"\nmodule-name = "{pkg}._core"',
+            '[tool.uv]\ncache-keys = [{ file = "pyproject.toml" }, { file = "Cargo.toml" }, { file = "py/Cargo.toml" }]',
+            '[tool.pytest.ini_options]\ntestpaths = ["tests"]']
+    else:
+        requires,backend = [_SETUPTOOLS_REQ],"setuptools.build_meta"
+        version,license = f'version = "{_NEW_VERSION}"',tv(_LICENSE)
+        classifiers = _PY_CLASSIFIERS
+        extras = dict(dev=["fastship"])
+        tool = [f'[tool.setuptools.packages.find]\ninclude = ["{pkg}"]']
+        if kind=="zig":
+            requires.append(_ZIG_REQ)
+            deps.append("cffi")
+            extras["dev"] += ["cibuildwheel~=3.4", _ZIG_REQ, "pytest"]
+            tool += [f'[tool.setuptools.package-data]\n{pkg} = ["_lib/*"]',
+                '[tool.cibuildwheel]\nbuild = "cp311-*"\nskip = "*-musllinux_* *-win32"\ntest-requires = "pytest"\ntest-command = "pytest {project}/tests"',
+                '[tool.cibuildwheel.macos]\nenvironment = { MACOSX_DEPLOYMENT_TARGET = "13.0" }']
     return "\n\n".join([
         f"[build-system]\nrequires = {tv(requires)}\nbuild-backend = {tv(backend)}",
         f"""[project]
@@ -132,13 +150,13 @@ name = {tv(proj)}
 description = {tv(desc)}
 readme = "README.md"
 requires-python = ">=3.11"
-license = {license or tv(_LICENSE)}
+license = {license}
 authors = [{_authors_toml(proj)}]
 classifiers = {tv(classifiers)}
 dependencies = {tv(deps)}""",
-        "[project.optional-dependencies]\n" + "\n".join(f"{k} = {tv(v)}" for k, v in ({**(extras or {}), "dev": dev}).items()),
+        "[project.optional-dependencies]\n" + "\n".join(f"{k} = {tv(v)}" for k, v in extras.items()),
         f'[project.urls]\nHomepage = {tv(url)}\nDocumentation = {tv(pages_url(gh_org, proj))}\nRepository = {tv(url)}\nIssues = {tv(f"{url}/issues")}',
-        *ep, *fs, *tool,
+        ep, *fs, *tool,
     ]) + "\n"
 
 
@@ -148,7 +166,7 @@ def _cargo_package(proj: str, desc: str, gh_org: str, inherit: bool = False) -> 
         f'description = "{desc}"', f'repository = "{gh_url(gh_org, proj)}"'])
 
 
-def _template_npm_workflow(py: bool = True, has_build: bool = False, has_deps: bool = False) -> str:
+def _template_npm_workflow(py: bool, has_build: bool, has_deps: bool) -> str:
     steps = ["      - uses: actions/checkout@v7"]
     if py: steps.append("      - uses: AnswerDotAI/workflows/setup-uv@master\n        with:\n          python-version: '3.13'")
     steps.append("      - uses: actions/setup-node@v7\n        with:\n          node-version: 'lts/*'\n          registry-url: https://registry.npmjs.org")
@@ -169,12 +187,10 @@ _RS_HELLO = """pub fn hello(name: &str) -> String {
 """
 
 
-def _template_init_hdr(desc: str) -> str: return f"{json.dumps(desc)}\n# - title: Top-level API\n\n"
-
-
-def _template_pyproject(proj_name: str, pkg_name: str, desc: str, gh_org: str, nb: bool = False) -> str:
-    ship = {"lib-path": pkg_name, "to-meta": ["export"]} if nb else None
-    return _pyproject(proj_name, desc, gh_org, _PY_CLASSIFIERS, ["fastship"], ship=ship, pkg=pkg_name)
+def _template_init(desc, module=None, *names):
+    header = f"{json.dumps(desc)}\n# - title: Top-level API\n"
+    if not module: return header
+    return header + f"\nfrom .{module} import {', '.join(names)}\n\n__all__ = {json.dumps(names)}\n"
 
 
 def _template_readme(proj_name: str, desc: str) -> str:
@@ -207,16 +223,6 @@ Cargo.lock
 
 
 def _template_manifest(*extra: str) -> str: return "\n".join(["include README.md", "include LICENSE", *extra]) + "\n"
-
-
-def _template_rs_pyproject(proj_name: str, pkg_name: str, desc: str, gh_org: str, nb: bool = False) -> str:
-    maturin = f'[tool.maturin]\nmanifest-path = "py/Cargo.toml"\npython-source = "python"\nmodule-name = "{pkg_name}._core"'
-    uv = '[tool.uv]\ncache-keys = [{ file = "pyproject.toml" }, { file = "Cargo.toml" }, { file = "py/Cargo.toml" }]'
-    classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: Implementation :: CPython"]
-    ship = {"lib-path": f"python/{pkg_name}", "to-meta": ["export"]} if nb else None
-    return _pyproject(proj_name, desc, gh_org, classifiers, ["fastship", _MATURIN_REQ, f"{proj_name}[test]"],
-        [maturin, uv, '[tool.pytest.ini_options]\ntestpaths = ["tests"]'], extras=dict(test=[_FASTWS_REQ, "pytest"]),
-        requires=[_MATURIN_REQ, _FASTWS_REQ], backend="fastws.build_backend", license='{text = "%s"}' % _LICENSE, ship=ship, pkg=pkg_name)
 
 
 def _template_cargo_toml(proj_name: str, pkg_name: str, desc: str, gh_org: str) -> str:
@@ -302,13 +308,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {{
 """
 
 
-def _template_rs_init(desc: str) -> str:
-    return _template_init_hdr(desc) + """from ._core import __version__, hello
-
-__all__ = ["__version__", "hello"]
-"""
-
-
 def _template_rs_test(pkg_name: str) -> str:
     return f"""from {pkg_name} import hello
 
@@ -337,15 +336,6 @@ def _template_rs_dev(test: str, build: str) -> str:
         "Versioning": 'The canonical version lives in `[workspace.package]` in `Cargo.toml`, which both crates inherit. `pyproject.toml` gets the Python package version from Cargo via `dynamic = ["version"]`.',
         "Build profiles": "uv builds, `cargo develop`, and `cargo test --release` share the incremental `release` profile (`lto = false`, 16 codegen units) for fast local iteration. CI builds distributed wheels with `dist`, which enables thin LTO, disables incremental compilation, and strips the result.",
         "Release": f"1. Run `{test}`.\n2. Confirm the release version in `Cargo.toml` (`[workspace.package].version`).\n3. Run `ship-release`.\n\n{_TAG_RELEASE}"})
-
-def _template_zig_pyproject(proj_name: str, pkg_name: str, desc: str, gh_org: str, nb: bool = False) -> str:
-    ship = {"wheel-only": True, **({"lib-path": pkg_name, "to-meta": ["export"]} if nb else {})}
-    return _pyproject(proj_name, desc, gh_org, _PY_CLASSIFIERS, ["fastship", "cibuildwheel~=3.4", _ZIG_REQ, "pytest"],
-        [f'[tool.setuptools.package-data]\n{pkg_name} = ["_lib/*"]',
-            '[tool.cibuildwheel]\nbuild = "cp311-*"\nskip = "*-musllinux_* *-win32"\ntest-requires = "pytest"\ntest-command = "pytest {project}/tests"',
-            '[tool.cibuildwheel.macos]\nenvironment = { MACOSX_DEPLOYMENT_TARGET = "13.0" }'],
-        deps=["cffi"], requires=[_SETUPTOOLS_REQ, _ZIG_REQ], ship=ship, pkg=pkg_name)
-
 
 def _template_zig_setup() -> str:
     return """import subprocess,sys
@@ -412,13 +402,6 @@ ffi.cdef("int add(int a, int b);")
 lib = ffi.dlopen(str(LIB_PATH))
 
 def add(a, b): return lib.add(a, b)
-"""
-
-
-def _template_zig_init(desc: str) -> str:
-    return _template_init_hdr(desc) + """from ._ffi import add
-
-__all__ = ["add"]
 """
 
 
@@ -520,59 +503,52 @@ def ship_new(
             ".github/workflows/ci.yml": _read_asset("templates/ci-crate.yml")}, force)
         return _created(root, test)
 
-    nb_files = _starter_nbs(proj, pkg, desc) if nb else {}
+    nb_files = _starter_nbs(proj, desc) if nb else {}
+    files = {"pyproject.toml": _pyproject(proj, pkg, desc, gh_org, nb, kind)}
 
     if kind == "python":
-        files = {
-            "pyproject.toml": _template_pyproject(proj, pkg, desc, gh_org, nb=nb),
+        files |= {
             "README.md": _template_readme(proj, desc),
             "CHANGELOG.md": CHANGELOG_TMPL,
             "MANIFEST.in": _template_manifest("include CHANGELOG.md"),
-            f"{pkg}/__init__.py": _template_init_hdr(desc).rstrip() + "\n",
+            f"{pkg}/__init__.py": _template_init(desc),
             ".github/workflows/ci.yml": _read_asset("templates/ci-python.yml"),
-            ".github/workflows/docs.yml": docs_workflow(),
-            **nb_files}
-        root = _scaffold(target, files, force)
-        return _created(root, _PIP_DEV, *(["ship-export", "ship-test"] if nb else ["ship-test"]))
-
-    if kind == "maturin":
+            ".github/workflows/docs.yml": docs_workflow()}
+        commands = ["ship-export", "ship-test"] if nb else ["ship-test"]
+    elif kind == "maturin":
         test, build = "cargo test --release && cargo develop && ship-test", "ship-rs-build"
-        files = {
-            "pyproject.toml": _template_rs_pyproject(proj, pkg, desc, gh_org, nb=nb),
+        files |= {
             "Cargo.toml": _template_cargo_toml(proj, pkg, desc, gh_org),
             "src/lib.rs": _RS_HELLO,
             "py/Cargo.toml": _template_py_cargo_toml(proj),
             "py/build.rs": "fn main() { pyo3_build_config::add_extension_module_link_args(); }\n",
             "py/src/lib.rs": _template_rs_lib(pkg),
-            f"python/{pkg}/__init__.py": _template_rs_init(desc),
+            f"python/{pkg}/__init__.py": _template_init(desc, '_core', '__version__', 'hello'),
             "tests/test_basic.py": _template_rs_test(pkg),
             "tests/hello.rs": _template_rs_rust_test(pkg),
             "README.md": _template_rs_readme(proj, desc, test, build),
             "DEV.md": _template_rs_dev(test, build),
             ".github/workflows/ci.yml": _read_asset("templates/ci-maturin.yml").replace("__PROJ__", proj),
-            ".github/workflows/docs.yml": docs_workflow(rust=True, install=fastws_docs_install(proj)),
-            **nb_files}
-        root = _scaffold(target, files, force)
-        return _created(root, _PIP_DEV, test)
-
-    test, build = "python build_lib.py && ship-test", "ship-zig-build"
-    files = {
-        "pyproject.toml": _template_zig_pyproject(proj, pkg, desc, gh_org, nb=nb),
-        "setup.py": _template_zig_setup(),
-        "build_lib.py": _template_zig_build(pkg),
-        "src/lib.zig": _template_zig_lib(),
-        f"{pkg}/__init__.py": _template_zig_init(desc),
-        f"{pkg}/_libpath.py": _template_zig_libpath(pkg),
-        f"{pkg}/_ffi.py": _template_zig_ffi(),
-        "tests/test_basic.py": _template_zig_test(pkg),
-        "README.md": _template_zig_readme(proj, desc, test, build),
-        "DEV.md": _template_zig_dev(test, build),
-        "MANIFEST.in": _template_manifest("include build_lib.py", "include setup.py", "recursive-include src *.zig", f"recursive-exclude {pkg}/_lib *"),
-        ".github/workflows/ci.yml": _read_asset("templates/ci-zig.yml"),
-        ".github/workflows/docs.yml": docs_workflow(),
-        **nb_files}
-    root = _scaffold(target, files, force)
-    return _created(root, _PIP_DEV, test)
+            ".github/workflows/docs.yml": docs_workflow(rust=True, install=fastws_docs_install(proj))}
+        commands = [test]
+    else:
+        test, build = "python build_lib.py && ship-test", "ship-zig-build"
+        files |= {
+            "setup.py": _template_zig_setup(),
+            "build_lib.py": _template_zig_build(pkg),
+            "src/lib.zig": _template_zig_lib(),
+            f"{pkg}/__init__.py": _template_init(desc, '_ffi', 'add'),
+            f"{pkg}/_libpath.py": _template_zig_libpath(pkg),
+            f"{pkg}/_ffi.py": _template_zig_ffi(),
+            "tests/test_basic.py": _template_zig_test(pkg),
+            "README.md": _template_zig_readme(proj, desc, test, build),
+            "DEV.md": _template_zig_dev(test, build),
+            "MANIFEST.in": _template_manifest("include build_lib.py", "include setup.py", "recursive-include src *.zig", f"recursive-exclude {pkg}/_lib *"),
+            ".github/workflows/ci.yml": _read_asset("templates/ci-zig.yml"),
+            ".github/workflows/docs.yml": docs_workflow()}
+        commands = [test]
+    root = _scaffold(target, files | nb_files, force)
+    return _created(root, _PIP_DEV, *commands)
 
 
 @call_parse

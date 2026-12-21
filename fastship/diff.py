@@ -48,8 +48,6 @@ def _srcdict(nb, f=noop):
     "Dict of cell id->`f(cell)`, with positional fallback ids for pre-4.5 notebooks"
     return {c.get('id', f'c{c.idx_}'): f(c) for c in nb.cells}
 
-def _nb_srcdict(g:Git, nb_path, ref=None, f=noop): return _srcdict(read_nb_from_git(g, nb_path, ref), f)
-
 # %% #17749428
 def _dtag(c):
     "Cell `c`'s merged directives as a ` [k k=v]` header tag, in `dir_tag`'s form; `''` if none"
@@ -67,7 +65,7 @@ def nbs_pair(
     "NBs at two refs; None means working dir. By default provides HEAD and working dir"
     nb_path = Path(nb_path).resolve()
     g = Git(nb_path.parent)
-    return _nb_srcdict(g, nb_path, ref_a, f), _nb_srcdict(g, nb_path, ref_b, f)
+    return tuple(_srcdict(read_nb_from_git(g, nb_path, ref), f) for ref in (ref_a,ref_b))
 
 # %% #958aeaf8
 def _cell_changes(

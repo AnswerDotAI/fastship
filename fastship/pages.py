@@ -215,7 +215,7 @@ def _run_qmd_block(node, run_code, m_meta, run_default):
     return (res + re.search(r'[\r\n]*$', node['source'])[0]) if res else ''
 
 # %% #eebbff9b
-def _exec_qmd(src:str, execute:bool=True, path=None):
+def _exec_qmd(src:str, execute:bool, path):
     fm_d, body = frontmatter(src)
     fm, meta = src[:len(src)-len(body)], snake_keys(fm_d)
     run_default, m_meta, sh = _exec_enabled(meta, execute), _qmd_meta(meta), None
@@ -254,11 +254,13 @@ def scan(
     if n_workers > 1 and len(nbs) > 1 and nbproc is not None:
         jobs = [(root, o, nbproc) for o in nbs]
         nb_mds = dict(parallel(_proc_nb_item, jobs, n_workers=min(n_workers, len(nbs)),
-            method='spawn' if sys.platform == 'win32' else 'forkserver', progress=False))
+            method='spawn' if sys.platform in ('win32', 'darwin') else 'forkserver', progress=False))
     def _load(o):
         p = root/o
         if o in nb_mds: txt = nb_mds[o]
-        else: txt = ipynb2md(p, nbproc) if o.endswith('.ipynb') else (qmd2md(p, execute=execute) if o.endswith('.qmd') else _read_md(p))
+        elif o.endswith('.ipynb'): txt = ipynb2md(p, nbproc)
+        elif o.endswith('.qmd'): txt = qmd2md(p, execute=execute)
+        else: txt = _read_md(p)
         return Page(o, mdproc(txt, o) if mdproc else txt)
     return L(_load(o) for o in docs)
 

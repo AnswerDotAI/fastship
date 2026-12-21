@@ -5,6 +5,8 @@ from fastcore.utils import working_directory
 from watchdog.events import FileModifiedEvent, FileMovedEvent, DirModifiedEvent, DirDeletedEvent
 from fastship.cli import ship_docs, _rebuild, preview_change, _watch_changes
 from fastship.config import SHIP_KEYS, read_ship_cfg
+from fastship.export import ship_export
+from fastship.scaffold import ship_new
 from fastship.pydocs import py_page_specs
 from fastship.site import PAGE_KEYS, SITE_KEYS, Site, SiteSource, discover_project_pages, unknown_keys
 from fastship.test import run_py_mod
@@ -72,6 +74,13 @@ def test_output_guard_protects_package_and_project_root():
         for dest in (proj, proj.parent, pkg, pkg/'sub'):
             with expect_fail(ValueError, contains='sources'): src.output(dest)
         assert src.output() == proj/'_docs'
+
+
+def test_notebook_starter_exports(tmp_path):
+    for kind,subdir in [('python',''), ('maturin','python'), ('zig','')]:
+        root = ship_new(f'demo-{kind}', kind=kind, nb=True, path=tmp_path)
+        ship_export(root)
+        assert (root/subdir/f'demo_{kind}'/'core.py').is_file()
 
 
 def test_native_site_defaults(tmp_path):
