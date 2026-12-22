@@ -68,13 +68,13 @@ async def ship_pages(
     """
     from ghapi.core import APIError
     root, data, pyproj = project_root()
+    gh = _gh_api(token=token, root=root)
     skip_install = not data or nested_idx(data, "tool", "maturin", "bindings") == "bin" or gh_only(root, data)
     rust = not skip_install and _is_rust(root, data)
     backend = nested_idx(data, "build-system", "build-backend") or ""
     install = "" if skip_install else (fastws_docs_install(nested_idx(data, "project", "name") or root.name) if rust and "fastws.build_backend" in backend else None)
     wf = root / ".github" / "workflows" / "docs.yml"
     if not wf.exists(): wf.mk_write(docs_workflow(rust=rust, install=install, runner=runner))
-    gh = _gh_api(token=token, root=root)
     try: pages = await gh.repos.create_pages_site(build_type="workflow")
     except APIError as e:
         if e.status_code != 409: raise

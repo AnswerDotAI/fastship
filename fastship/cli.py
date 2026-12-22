@@ -141,8 +141,7 @@ def doc_link(
     u = urlsplit(target)
     p = Path(u.path)
     if u.scheme or u.netloc or p.suffix not in ('.ipynb', '.qmd', '.md', '.html', '.txt'): return target
-    if p.suffix == '.ipynb': p = nbpath2html(p)
-    elif p.suffix in ('.qmd', '.md'): p = p.with_suffix('.html')
+    if p.suffix in ('.ipynb', '.qmd', '.md'): p = nbpath2html(p)
     path = urljoin(nbdir.rstrip('/') + '/', p.as_posix()).lstrip('/')
     return urljoin(base.rstrip('/') + '/', urlunsplit(('', '', path, u.query, u.fragment)))
 
@@ -178,13 +177,9 @@ def _write_readme(cfg, path, contributing, force, chk_time=False):
         doc = md2doc(ipynb2md(src, nbproc=proc, html1st=False))
         head = f'# {doc.meta["title"]}\n\n' if doc.meta.get('title') else ''
         if desc := doc.meta.get('description'): head += f'{desc}\n\n'
-        nbdir = '.'
-        if cfg.ship_path:
-            try: nbdir = src.parent.resolve().relative_to(cfg.ship_path.resolve()).as_posix()
-            except ValueError: pass
+        nbdir = src.parent.relative_to(cfg.ship_path).as_posix() if src.is_relative_to(cfg.ship_path) else '.'
         link = partial(doc_link, base=cfg.doc_url, nbdir=nbdir) if not contributing and cfg.doc_url else None
         imgdir = cfg.root/f'{src.stem}_files'
-        shutil.rmtree(imgdir, ignore_errors=True)
         txt = md2gfm(head + _prep_md(doc.body, 'md'), imgdir=imgdir, raw=('md', 'html'), link=link)
         if _README_WARN not in txt: txt = f'{_README_WARN}\n\n{txt}'
         if txt != before:

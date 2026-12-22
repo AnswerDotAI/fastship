@@ -15,9 +15,9 @@ from pathlib import Path
 from fastcore.utils import *
 from fastcore.basics import _clsmethod
 from fastcore.docments import MarkdownRenderer, split_first_para
-from mdhtml import rewrite
-from pyskills.core import _first_para, _is_own, has_public_api, mod_items, pkg_mods
-from .config import _order_tuple, docs_base_url, find_pkg_path, page_nm, project_defaults, read_ship_cfg
+from mdhtml import blocks, rewrite
+from pyskills.core import _first_para, has_public_api, mod_items, pkg_mods
+from .config import _order_tuple, docs_base_url, find_pkg_path, project_defaults, read_ship_cfg, snake_keys
 
 __all__ = [
     'DocRenderer', 'py_frontmatter', 'py_fences', 'clean_doc_md',
@@ -25,9 +25,7 @@ __all__ = [
 ]
 
 _RE_DOC = re.compile(r'\{\{<\s*doc\s+([\w.]+)(?:\s+level=(\d+))?\s*>\}\}')
-_RE_FENCE_OPEN = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 _RE_PY_FENCE = re.compile(r'^\{python(?:\b.*)?\}$')
-_RE_ATX = re.compile(r'^ {0,3}(#{1,6})\s+\S')
 
 
 """## Frontmatter and `{python}` fences
@@ -39,7 +37,7 @@ Extract `# - key: val` module metadata and prepare ```` ```{python} ```` blocks 
 def py_frontmatter(
     src: str, # Python module source text
 ) -> dict: # Parsed YAML dict from leading `# - key: val` comments after the module docstring
-    """Parse `# - key: val` frontmatter comments immediately after a module's docstring.
+    r"""Parse `# - key: val` frontmatter comments immediately after a module's docstring.
 
     ```{python}
     assert py_frontmatter('"Doc."\n# - order: 2\n# - title: Core\n') == {'order': 2, 'title': 'Core'}
@@ -63,41 +61,27 @@ def _py_frontmatter(src, tree):
         if not st: continue
         if (mt := re.match(r'^#\s*-\s+([^:\s]+)\s*:\s*(.*)$', st)): kvs.append(f'{mt.group(1)}: {mt.group(2)}')
         else: break
-    if not kvs: return {}
-    try: return frontmatter('---\n' + '\n'.join(kvs) + '\n---\n')[0]
-    except yaml.YAMLError as e:
-        warn(f'Failed to create YAML dict for:\n{kvs}\n\n{e}\n')
-        return {}
-
-
-def _parse_fence(lines: list[str]) -> tuple[str, str, str]:
-    m = _RE_FENCE_OPEN.match(lines[0])
-    tok, info = (m.group(1), m.group(2).strip()) if m else ('```', '')
-    closed = len(lines) > 1 and bool(re.match(rf'^ {{0,3}}{re.escape(tok[0])}{{{len(tok)},}}\s*$', lines[-1]))
-    return tok, info, '\n'.join(lines[1:-1] if closed else lines[1:])
+    return frontmatter_lines(kvs)
 
 
 def py_fences(
     txt: str, # Markdown or docstring text to scan
 ) -> list[tuple[str, int]]: # `(code, line_offset)` pairs for each top-level `{python}` fence (`line_offset` is 0-based body start in `txt`)
-    """Extract executable `{python}` fenced code blocks and their 0-based body line offsets from Markdown `txt`.
+    r"""Extract executable `{python}` fenced code blocks and their 0-based body line offsets from Markdown `txt`.
 
     ```{python}
-    assert py_fences('Hi\n\n```{python}\nx = 1\n```\n') == [('x = 1', 3)]
+    src = '> ```{python}\n> skip()\n> ```\n\n  ```{python}\n  x = 1\n```\n\n~~~{python}\nx'
+    assert py_fences(src) == [('x = 1', 5), ('x', 9)]
     ```
     """
-    res = []
-    for b in md_blocks(txt):
-        if b.kind != 'fence': continue
-        _, info, body = _parse_fence(b.lines)
-        if _RE_PY_FENCE.match(info): res.append((body, b.start + 1))
-    return res
+    return [(b['text'].removesuffix('\n'), b['fence_start']+1)
+        for b in blocks(txt) if b['type']=='code_block' and _RE_PY_FENCE.match(b.get('info',''))]
 
 
 def clean_doc_md(
     txt: str, # Markdown or rendered docstring text
 ) -> str: # Text with hidden `{python}` blocks dropped, `#| ` directives stripped, and `{python}` rendered as `python`
-    """Prepare Markdown `txt` with `{python}` fences for static docs, dropping `#| hide` blocks and stripping `#| ` directives.
+    r"""Prepare Markdown `txt` with `{python}` fences for static docs, dropping `#| hide` blocks and stripping `#| ` directives.
 
     ```{python}
     src = 'Intro\n\n```{python}\n#| hide\nx = 1\n```\n\n```{python}\n#| eval: false\ny = 2\n```\n'
@@ -148,47 +132,34 @@ def _import_sym(name: str):
 
 def _skip_sym(sym) -> bool: return isinstance_str(sym, 'Function')
 
-def _render_one(obj, level: int, lookup) -> str:
+def _render_one(obj, level: int, lookup, name=None) -> str:
     if _skip_sym(obj): return ''
-    return clean_doc_md(DocRenderer(obj, title_level=level, lookup=lookup)._repr_markdown_())
+    return clean_doc_md(DocRenderer(obj, name=name, title_level=level, lookup=lookup)._repr_markdown_())
 
 
-def _mod_names(mod) -> list[str]:
-    if (names := getattr(mod, '__all__', None)) is not None: return list(names)
-    return [n for n in vars(mod) if not n.startswith('_') and _is_own(mod, n)]
-
-
-def _cls_members(cls) -> list:
-    res = []
-    for n, raw in vars(cls).items():
+def _obj_items(name, obj):
+    yield name, obj
+    if not isinstance(obj, type): return
+    for n, raw in vars(obj).items():
         if n.startswith('_'): continue
-        if isinstance(raw, property) or inspect.isgetsetdescriptor(raw) or inspect.ismemberdescriptor(raw): res.append(raw)
-        elif isinstance(raw, functools.cached_property): res.append(raw.func)
-        elif isinstance(raw, (classmethod, _clsmethod, types.ClassMethodDescriptorType)): res.append(getattr(cls, n))
-        elif isinstance(raw, staticmethod): res.append(raw.__func__)
-        elif inspect.isfunction(raw) or isinstance(raw, (types.MethodDescriptorType, types.BuiltinFunctionType)): res.append(raw)
-    return res
-
-
-def _member_name(m) -> str | None: return getattr(m, '__name__', None) or getattr(getattr(m, 'fget', None), '__name__', None)
+        if isinstance(raw, functools.cached_property): member = raw.func
+        elif isinstance(raw, (classmethod, _clsmethod, types.ClassMethodDescriptorType)): member = getattr(obj, n)
+        elif isinstance(raw, staticmethod): member = raw.__func__
+        elif isinstance(raw, (property, types.GetSetDescriptorType, types.MemberDescriptorType, types.MethodDescriptorType,
+            types.FunctionType, types.BuiltinFunctionType)): member = raw
+        else: continue
+        yield f'{name}.{n}', member
 
 
 def _doc_items(mod, src=None):
     "Yield (qualified name, object) in page order, or (None, markdown) for section text."
-    for kind, *item in mod_items(mod, _mod_names(mod), src=src):
-        if kind == 'md':
-            yield None, item[0]
-            continue
-        name, obj = item
-        if isinstance(obj, types.ModuleType) or not callable(obj) or _skip_sym(obj): continue
-        yield name, obj
-        if isinstance(obj, type):
-            for member in _cls_members(obj):
-                if mn := _member_name(member): yield f'{name}.{mn}', member
+    for kind, *item in mod_items(mod, src=src):
+        if kind=='md': yield None, item[0]
+        elif callable(item[1]) and not _skip_sym(item[1]): yield from _obj_items(*item)
 
 
 def _last_heading_level(txt: str) -> int | None:
-    lvls = [len(m.group(1)) for b in md_blocks(txt) if b.kind == 'block' for l in b.lines if (m := _RE_ATX.match(l))]
+    lvls = [b['level'] for b in blocks(txt) if b['type']=='heading']
     return lvls[-1] if lvls else None
 
 
@@ -199,7 +170,18 @@ def render_mod(
     skip_first: bool = False, # Omit paragraph 1 of the module docstring (when already in YAML `description:`)
     src: str = None, # Optional module source text (defaults to reading `mod.__file__`)
 ) -> str:
-    "Render a module's docstring, top-level Markdown strings, and public classes/callables in definition order."
+    """Render a module's docstring, top-level Markdown strings, and public classes/callables in definition order.
+
+    ```{python}
+    class Store:
+        def fetch(self): pass
+        read = fetch
+    module = types.ModuleType('example')
+    module.Store, module.__all__ = Store, ['Store']
+    headings = [b['text'] for b in blocks(render_mod(module)) if b['type']=='heading']
+    assert 'Store.read' in headings and 'Store.fetch' in headings
+    ```
+    """
     parts, sym_level = [], level
     if doc_txt := inspect.cleandoc(mod.__doc__ or '').strip():
         body = clean_doc_md(split_first_para(doc_txt)[1].strip() if skip_first else doc_txt)
@@ -209,7 +191,7 @@ def render_mod(
             txt = clean_doc_md(obj)
             if txt: parts.append(txt)
             if (hl := _last_heading_level(txt)) is not None: sym_level = max(level, min(6, hl + 1))
-        elif s := _render_one(obj, min(6, sym_level+1) if '.' in name else sym_level, lookup): parts.append(s)
+        elif s := _render_one(obj, min(6, sym_level+1) if '.' in name else sym_level, lookup, name): parts.append(s)
     return '\n\n'.join(parts)
 
 
@@ -270,29 +252,12 @@ Discover uncovered hand-written `.py` modules for generated `api/` pages.
 def _is_autogenerated(src: str) -> bool: return bool(re.search(r'^# AUTOGENERATED!', src, re.M))
 
 
-def _doc_files(docs_dir: Path | None) -> list[Path]:
-    if not docs_dir or not docs_dir.is_dir(): return []
-    return globtastic(docs_dir, skip_folder_re=r'^[_.]', skip_file_re=r'^[_.]').map(Path)
-
-
-def _covered_mods(docs_dir: Path | None, mod_names: set[str]) -> tuple[dict[str, Path], set[tuple[Path, str]]]:
-    covered, existing_stems = {}, set()
-    for p in _doc_files(docs_dir):
-        if p.suffix not in ('.md', '.qmd', '.ipynb'): continue
-        rel = p.relative_to(docs_dir)
-        existing_stems.add((rel.parent, page_nm(rel)))
-        txt = p.read_text(encoding='utf-8')
-        if p.suffix == '.ipynb':
-            if 'module:' not in txt: continue
-            from fastcore.nbio import read_nb
-            from .frontmatter import extract_nb_frontmatter
-            try: meta = extract_nb_frontmatter(read_nb(p))
-            except Exception: meta = {}
-        else:
-            try: meta, _ = frontmatter(txt)
-            except Exception: meta = {}
-        if (m := meta.get('module')) and m in mod_names: covered.setdefault(m, rel)
-    return covered, existing_stems
+def _covered_mods(pages, mod_names):
+    covered, existing = {}, set()
+    for page in pages:
+        existing.add(page.dest)
+        if (mod := page.meta.get('module')) in mod_names: covered.setdefault(mod, page)
+    return covered, existing
 
 
 def _mod_src(pkg_path: Path, pkg_name: str, mod_nm: str) -> Path:
@@ -312,7 +277,7 @@ def _py_rel_md(pkg_name: str, mod_nm: str, meta: dict, api_dir: str) -> Path:
     return (Path(d, *parts) if d and d != '.' else Path(*parts)).with_suffix('.md')
 
 
-def _module_spec(m, pkg_path, api_dir, existing_stems, excl):
+def _module_spec(m, pkg_path, api_dir, existing, excl):
     py = _mod_src(pkg_path, pkg_path.name, m)
     if not py.is_file(): return
     try:
@@ -325,9 +290,11 @@ def _module_spec(m, pkg_path, api_dir, existing_stems, excl):
         if not meta or ('publish' in meta and not str2bool(meta['publish'])): return
     except Exception: return
     rel = _py_rel_md(pkg_path.name, m, meta, api_dir)
-    if (rel.parent, page_nm(rel)) in existing_stems or rel.as_posix() in excl or excl.intersection(rel.parts[:-1]): return
+    from .pages import Page, _excluded
     fm, _ = _py_page_meta(m, py, meta, doc)
-    return m, py, rel, fm
+    page = Page(rel.as_posix(), 'body', meta=snake_keys(fm))
+    if page.dest in existing or any(_excluded(p.as_posix(), excl) for p in (rel, *rel.parents)): return
+    return m, py, page
 
 
 def py_page_specs(
@@ -337,7 +304,8 @@ def py_page_specs(
     excl: set | list = (), # Relative paths or directory names to exclude
     data: dict = None, # Optional parsed `pyproject.toml` mapping
     api_dir: str = None, # Default directory for `.py` pages (`""` for root; defaults to `api-dir` config or `"api"`)
-) -> tuple[list, dict, dict]: # `(specs, mod_pages, mod_urls)`, with `(module, py_path, md_path, frontmatter)` per spec
+    pages: list = None, # Discovered pages instead of scanning `docs_dir`
+) -> tuple[list, dict, dict]: # `(specs, mod_pages, mod_urls)`, with `(module, py_path, page)` per spec
     "Discover uncovered and covered `.py` modules and their page frontmatter via AST without importing package code."
     root = Path(root).expanduser().resolve()
     if data is None: data = (root/'pyproject.toml').read_toml() if (root/'pyproject.toml').is_file() else {}
@@ -346,22 +314,23 @@ def py_page_specs(
         except FileNotFoundError: return [], {}, {}
     pkg_path = Path(pkg_path).expanduser().resolve()
     if not pkg_path.is_dir(): return [], {}, {}
-    ddir = Path(docs_dir).expanduser().resolve() if docs_dir else None
+    if pages is None:
+        from .pages import discover_pages
+        pages = discover_pages(docs_dir, exclude=excl)
     excl = set(L(excl))
     pkg_name = pkg_path.name
     _, submods = pkg_mods(pkg_path, pkg_name)
     cands = ([pkg_name] if has_public_api(pkg_path/'__init__.py') else []) + list(submods)
-    covered, existing_stems = _covered_mods(ddir, set(cands))
+    covered, existing = _covered_mods(pages, set(cands))
     skills = {v.split(':')[0] for v in (nested_idx(data, 'project', 'entry-points', 'pyskills') or {}).values()}
     if api_dir is None: api_dir = read_ship_cfg(root, data)[0].get('api_dir', 'api')
     skip = covered.keys() | (skills - {pkg_name})
-    specs = [s for m in cands if m not in skip and (s := _module_spec(m, pkg_path, api_dir, existing_stems, excl))]
-    specs.sort(key=lambda s: (_order_tuple(s[3].get('order'), float('inf')), s[0]))
-    destinations = {m: (rel.with_name(f'{page_nm(rel)}.md'), py) for m,py,rel,_ in specs}
-    for m, rel in covered.items():
-        if rel.as_posix() in excl: continue
+    specs = [s for m in cands if m not in skip and (s := _module_spec(m, pkg_path, api_dir, existing, excl))]
+    specs.sort(key=lambda s: (_order_tuple(s[2].meta.get('order'), float('inf')), s[0]))
+    destinations = {m: (page.dest, py) for m,py,page in specs}
+    for m, page in covered.items():
         py = _mod_src(pkg_path, pkg_name, m)
-        if py.is_file(): destinations[m] = rel.with_suffix('.md'), py
-    pages = {m: (rel.with_suffix('.html').as_posix(), py.relative_to(root).as_posix()) for m,(rel,py) in destinations.items()}
-    urls = {m: rel.as_posix() for m,(rel,_) in destinations.items()}
-    return specs, pages, urls
+        if py.is_file(): destinations[m] = page.dest, py
+    mod_pages = {m: (Path(rel).as_posix(), py.relative_to(root).as_posix()) for m,(rel,py) in destinations.items()}
+    urls = {m: Path(rel).with_suffix('.md').as_posix() for m,(rel,_) in destinations.items()}
+    return specs, mod_pages, urls
