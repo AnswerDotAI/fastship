@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.39
+
+### New Features
+
+- Share page discovery and scope test and release commands ([#83](https://github.com/AnswerDotAI/fastship/pull/83)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.38
 
 ### New Features
