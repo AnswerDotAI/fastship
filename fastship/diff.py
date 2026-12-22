@@ -121,6 +121,7 @@ def _diff_order(old, new):
 # %% #dff564d0
 def _changed_cell(cid, old, new, line, diff, show_out):
     kind = 'added' if old is None else 'deleted' if new is None else 'modified'
+    if old is not None and new is not None and old.cell_type!=new.cell_type: kind = f'{old.cell_type} -> {new.cell_type}'
     lines = [line(f'## {kind} {cid}{_dtag(new if new is not None else old)}:')]
     if src := diff(_src(old) if old is not None else '', _src(new) if new is not None else ''): lines.append(src)
     if show_out and new is not None:
@@ -141,7 +142,7 @@ def render_diff(
 ): # One section per shown cell, in notebook order
     "Render cell-level changes between two notebooks as truncated unified diffs, with context cells and outputs"
     order = _diff_order(old, new)
-    def key(c): return (_src(c), c.directives) if c is not None else None
+    def key(c): return (c.cell_type, _src(c), c.directives) if c is not None else None
     changed = {i for i,cid in enumerate(order) if key(old.get(cid)) != key(new.get(cid))}
     line = partial(render_line, maxlen=maxlen, color=color)
     diff = partial(render_source_diff, maxlen=maxlen, color=color, context=line_context, final_newline=False)

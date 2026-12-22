@@ -43,7 +43,7 @@ from datetime import datetime, timezone
 from email.utils import format_datetime
 from mdhtml.md2html import page as html_page
 from pagefind.index import PagefindIndex,IndexConfig
-from .config import (CFG_FILE, PYPROJ, SHIP_KEYS, _order_tuple, import_obj, is_uv_workspace, page_nm, snake_keys,
+from .config import (CFG_FILE, PYPROJ, SHIP_KEYS, _order_tuple, import_obj, is_uv_workspace, nbpath2html, snake_keys,
     read_ship_cfg, ship_src_dir, find_pkg_path, project_defaults, repo_blob_base)
 from .core import *
 from .pages import *
@@ -59,15 +59,19 @@ class Site:
     def __init__(
         self,
         pages:list,     # The site's `Page`s
-        root:str=None,  # Source directory for copying assets
+        root:str|SiteFiles=None,  # Source directory or discovered site inputs
         files:list[GeneratedFile]=None,  # to write verbatim to the output
         **settings      # Site-wide settings
     ):
-        if files is None: files = L()
         if settings.get('draft_mode') not in (None, 'unlinked'): raise ValueError('Only draft-mode: unlinked is currently supported')
-        root = Path(root).expanduser().resolve() if root is not None else None
+        if isinstance(root, SiteFiles): root, paths = root.root, root.paths
+        else:
+            root = Path(root).expanduser().resolve() if root is not None else None
+            paths = source_files(root, settings.get('exclude')) if root and root.is_dir() else L()
         if output := settings.get('output'): settings['output'] = Path(output).expanduser().resolve()
         self.pages,self.root,self.files,self.settings = L(pages), root, L(files), AttrDict(settings)
+        rendered = {p.rel for p in self.pages} | {f.src for f in self.files}
+        self.assets = set(paths) - rendered
     def __repr__(self): return f'Site({len(self.pages)} pages)' 
 
 # %% #abdc02fe
@@ -194,7 +198,7 @@ def dest_href(
     u = urlsplit(h)
     p = Path(u.path.lstrip('/'))
     if p.suffix not in SRC_EXTS: return h
-    return urlunsplit(('', '', (p.parent/(page_nm(p)+'.html')).as_posix(), u.query, u.fragment))
+    return urlunsplit(('', '', nbpath2html(p).as_posix(), u.query, u.fragment))
 
 # %% #79b4d089
 def page_index(
@@ -324,19 +328,18 @@ def _synth_proj_pages(proj, r, pages, settings, md=None):
     if any(str(Path(p.rel).parent) == 'api' for p in pages) and not any(p.rel.startswith('api/index.') for p in pages):
         pages.append(Page('api/index.md', '---\ntitle: API\norder: 900\n---\n'))
 
-def _proj_specs(proj, pkg_path, docs_dir, excl, data, api_dir):
+def _proj_specs(proj, pkg_path, inputs, excl, data, api_dir):
     if not pkg_path: return [], {}, {}
     from fastship.llms import _nb_mod_urls
     from fastship.pydocs import py_page_specs
-    specs, mod_pages, py_urls = py_page_specs(proj, pkg_path, docs_dir=docs_dir, excl=excl, data=data, api_dir=api_dir)
-    return specs, mod_pages, _nb_mod_urls(pkg_path, docs_dir) | py_urls
+    specs, mod_pages, py_urls = py_page_specs(proj, pkg_path, pages=inputs.pages, excl=excl, data=data, api_dir=api_dir)
+    return specs, mod_pages, _nb_mod_urls(pkg_path, inputs) | py_urls
 
 def discover_project_pages(proj, docs_dir=None, pkg_path=None, excl=None, data=None, settings=None):
     "Discover all project pages (content, uncovered `.py` API pages, and synthetic indexes) and `mod_urls` without executing or importing."
-    proj, ddir = Path(proj).expanduser().resolve(), Path(docs_dir).expanduser().resolve() if docs_dir else None
-    specs, _, mod_urls = _proj_specs(proj, pkg_path, ddir, excl, data, (settings or {}).get('api_dir'))
-    pages = (discover_pages(ddir, exclude=excl) if (ddir and ddir.is_dir()) else L()) + [
-        Page(rel_md.as_posix(), 'body', meta=snake_keys(fm)) for _, _, rel_md, fm in specs]
+    proj, inputs = Path(proj).expanduser().resolve(), SiteFiles(docs_dir, excl)
+    specs, _, mod_urls = _proj_specs(proj, pkg_path, inputs, excl, data, (settings or {}).get('api_dir'))
+    pages = inputs.pages + [page for _, _, page in specs]
     _synth_proj_pages(proj, proj, pages, settings or {})
     return pages, mod_urls
 
@@ -357,18 +360,18 @@ def _local_libs(data, pkg_nm):
 
 # %% #579a867f
 @patch
-def _proj_setup(src:SiteSource, settings, has_docs, nbproc=None, mdproc=None):
+def _proj_setup(src:SiteSource, settings, inputs, nbproc=None, mdproc=None):
     from fastship.doclinks import DocLookup, mod_syms
     from fastship.pydocs import mod_page
     excl = settings.get('exclude')
-    specs, mod_pages, mod_urls = _proj_specs(src.proj, src.pkg, src.docs, excl, src.data, settings.get('api_dir'))
+    specs, mod_pages, mod_urls = _proj_specs(src.proj, src.pkg, inputs, excl, src.data, settings.get('api_dir'))
     libs = _local_libs(src.data, src.pkg.name if src.pkg else None)
     extra = mod_syms(mod_pages) if mod_pages else None
     proc = None if nbproc is False else nbproc
-    if nbproc is None and has_docs and any(o.endswith('.ipynb') for o in source_files(src.docs, excl)):
+    if nbproc is None and inputs.notebooks:
         proc = DocProc(local_libs=libs, extra=extra)
     lookup = DocLookup(strip_libs=libs or None, local_libs=libs, extra=extra) if (libs or extra) else None
-    auto = [(rel_md.as_posix(), mod_page(m, path=py, lookup=lookup)) for m, py, rel_md, _ in specs]
+    auto = [(page.rel, mod_page(m, path=py, lookup=lookup)) for m, py, page in specs]
     def md(txt, rel):
         if not (proc and rel.endswith('.ipynb')): txt = _linkify_md(txt, lookup)
         return mdproc(txt, rel) if mdproc else txt
@@ -383,7 +386,7 @@ def from_dir(
     mdproc=None,        # Optional callable `(text, rel) -> text` applied to every page's Markdown
     scripts:bool=True,  # Execute double-suffix render scripts (`*.md.py`, `*.svg.py`) under `root`?
     py_docs:bool=True,  # Discover Python package API pages, defaults, symbol links, and `llms.txt` when a project manifest is present?
-    n_workers:int=1,    # Parallel notebook preprocessing workers passed to `scan`
+    n_workers:int=1,    # Parallel notebook preprocessing workers for page conversion
     **settings          # Settings overriding those in `ship.toml` / `[tool.fastship]`
 ):
     "Read a site from `root`, with keyword settings overriding `ship.toml` / `[tool.fastship]`"
@@ -392,23 +395,21 @@ def from_dir(
 @patch
 def read(src:SiteSource, cls=Site, nbproc=None, mdproc=None, scripts=True, n_workers=1, **settings):
     files, settings = L(settings.pop('files', None) or ()), {**src.defaults, **src.ship, **settings}
-    excl, exec_on, has_docs = settings.get('exclude'), _exec_enabled(settings), bool(src.docs and src.docs.is_dir())
-    proc, md, auto, mod_urls = src._proj_setup(settings, has_docs, nbproc, mdproc) if src.proj else (
+    inputs = SiteFiles(src.docs, settings.get('exclude'), scripts)
+    proc, md, auto, mod_urls = src._proj_setup(settings, inputs, nbproc, mdproc) if src.proj else (
         None if nbproc is False else nbproc, mdproc, [], {})
-    pages = scan(src.docs, nbproc=proc, exclude=excl, mdproc=md, execute=exec_on, n_workers=n_workers) if has_docs else L()
-    if scripts and has_docs:
-        spgs, sfiles = script_pages(src.docs, exclude=excl, mdproc=md, execute=exec_on)
-        pages, files = pages + spgs, files + sfiles
+    pages, generated = inputs.render(proc, md, _exec_enabled(settings), n_workers)
+    files = files + generated
     if src.proj:
         from fastship.llms import _page_llms
         pages += [Page(rel, md(txt, rel)) for rel, txt in auto]
         _synth_proj_pages(src.proj, src.root, pages, settings, md=md)
-        have = {f.dest for f in files} | (set(source_files(src.docs, excl)) if has_docs else set())
+        have = {f.dest for f in files} | set(inputs.paths)
         if 'llms.txt' not in have:
             llms_files, _ = _page_llms(src.proj, src.docs, src.pkg, src.ship, pages, mod_urls,
                 settings.get('site_url', ''), src.defaults.get('description', ''))
             files += [GeneratedFile(nm, nm, body) for nm, body in llms_files.items() if nm not in have]
-    site = cls(pages, root=src.docs, files=files, **settings)
+    site = cls(pages, root=inputs, files=files, **settings)
     if src.proj: site._proj, site._inputs, site._repo_root, site._repo_blob = src.proj, (src.pkg,), src.proj, repo_blob_base(src.proj, src.data, src.ship)
     return site
 
@@ -480,12 +481,7 @@ class Linker:
 
 # %% #5ac10102
 @patch
-def _copy_files(self:Site):
-    ovl = {o.rel for o in self.pages} | {f.src for f in self.files}
-    return source_files(self.root, self.settings.get('exclude')).filter(lambda o: o not in ovl) if (self.root and Path(self.root).is_dir()) else L()
-
-@patch
-def _static_files(self:Site): return set(self._copy_files()) | {f.dest for f in self.files}
+def _static_files(self:Site): return self.assets | {f.dest for f in self.files}
 
 @patch
 def linker(
@@ -809,19 +805,19 @@ def render_page(
 
 # %% #e48c90d8
 @patch
-def _write_files(self:Site, out:Path, cpy):
+def _write_files(self:Site, out:Path):
     pgd = {p.dest for p in self.pages if not p.is_meta_index} | {str(Path(p.dest).with_suffix('.md')) for p in self.pages if not p.is_meta_index}
-    cpy_set, seen = set(cpy), {}
+    seen = {}
     for f in self.files:
         if f.dest in pgd: raise ValueError(f"Generated file {f.src} collides with a page at {f.dest}")
         if f.dest in seen: raise ValueError(f"Generated files {seen[f.dest]} and {f.src} collide at {f.dest}")
-        if f.dest in cpy_set: raise ValueError(f"Generated file {f.src} collides with asset at {f.dest}")
+        if f.dest in self.assets: raise ValueError(f"Generated file {f.src} collides with asset at {f.dest}")
         seen[f.dest] = f.src
     feeds = {self.feed_dest(p): xml for p in self.pages
         if not p.is_meta_index and (fc := p.meta.get('listing')) and fc.get('feed') and (xml := self.rss_feed(p))}
     for a, txt in {**{a: redirect_html(a, d) for a, d in self.redirects.items()}, **ASSETS, **feeds, **{f.dest: f.content for f in self.files}}.items():
         (out/a).mk_write(txt)
-    for a in cpy:
+    for a in self.assets:
         (out/a).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(Path(self.root)/a, out/a)
     if xml := self.sitemap(): (out/'sitemap.xml').mk_write(xml)
@@ -845,13 +841,12 @@ def build(
     shutil.rmtree(out, ignore_errors=True)
     if unk := unknown_keys(self.settings, SITE_KEYS | SHIP_KEYS): warnings.warn(f"Fastship ignores these settings: {', '.join(unk)}")
     kwargs.setdefault('code_wrap', partial(code_wrap, highlight=hl) if (hl := _load_highlight(self.settings.get('highlight'))) else code_wrap)
-    cpy = self._copy_files()
-    assets, miss = set(cpy) | {f.dest for f in self.files}, {}
+    assets, miss = self._static_files(), {}
     for pg in (p for p in self.pages if not p.is_meta_index):
         html, doc, m = self.render_page(pg, assets=assets, head=head, **kwargs)
         (out/pg.dest).mk_write(html)
         (out/pg.dest).with_suffix('.md').mk_write(doc.to_gfm(link=self.linker(pg, 'md', assets=assets)))
         if m: miss[pg.dest] = m
-    self._write_files(out, cpy)
+    self._write_files(out)
     run_sync(_build_search(out))
     return miss

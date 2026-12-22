@@ -636,14 +636,14 @@ def show_src(src: str, lang: str = "python"):
 
 
 def nbpath2html(p: str | Path) -> Path:
-    """Convert notebook path `p` to its HTML doc path, stripping any numeric prefix.
+    """Convert a notebook or Markdown path to its default HTML path, stripping the numeric prefix and preserving case.
 
     ```{python}
     assert nbpath2html(Path("foo/bar/012abc_my.notebook.ipynb")) == Path("foo/bar/my.notebook.html")
     ```
     """
     p = Path(p)
-    return p.with_name(_RE_PREFIX.sub("", p.name.lower())).with_suffix(".html")
+    return p.with_name(page_nm(p) + ".html")
 
 
 def nbpath2docurl(nb_path: str | Path) -> str:

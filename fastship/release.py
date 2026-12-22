@@ -20,7 +20,7 @@ __all__ = [
 import asyncio, configparser, os, re, subprocess, sys
 from pathlib import Path
 
-from fastcore.all import *  # Path, nested_idx, run, call_parse, CliError, ...
+from fastcore.all import *  # Path, nested_idx, call_parse, CliError, ...
 from fastgit import Git
 
 from .config import DEFAULT_LABEL_GROUPS, ShipConfig, branch as default_branch, bump_cfg, get_config, parse_repo, project_type, version_copies, version_source
@@ -39,7 +39,6 @@ def _get_token(root: Path) -> str | None:
 def _gh_api(token: str, root: Path, owner: str = None, repo: str = None):
     "Return an authenticated `GhApi` for `owner`/`repo`, inferring from `repo` or git `origin` when omitted."
     from ghapi.core import GhApi
-    root = Path(root).expanduser()
     if not owner: owner, repo = parse_repo(repo, root)
     if not owner or not repo: raise CliError("Could not infer GitHub owner/repo. Pass --repo OWNER/REPO or set a git remote `origin`.")
     token = token or _get_token(root)
@@ -63,20 +62,17 @@ def _require_release_branch(branch: str) -> str:
     return branch
 
 
-def _release_branch() -> str: return _require_release_branch(run("git branch --show-current").strip())
-def _is_ancestor(ref: str) -> bool: return subprocess.run(["git", "merge-base", "--is-ancestor", ref, "HEAD"], capture_output=True).returncode == 0
 def _remote_shas(s: str) -> set[str]: return {o.split()[0] for o in s.splitlines()}
 
 
-def _check_changelog_base(tag: str):
-    if _is_ancestor(tag): return
+def _check_changelog_base(g: Git, tag: str):
+    if not g.merge_base("--is-ancestor", tag, "HEAD", ok_exit=(1, 128)).returncode: return
     raise SystemExit(f"HEAD does not contain the latest release ({tag}). Write CHANGELOG.md manually, then run with --no-changelog.")
 
 
-def _release_head() -> str:
-    _release_branch()
-    head = run("git rev-parse HEAD").strip()
-    if head not in _remote_shas(run("git ls-remote --heads origin")):
+def _release_head(g: Git) -> str:
+    head = g.rev_parse("HEAD").stdout.strip()
+    if head not in _remote_shas(g.ls_remote("--heads", "origin").stdout):
         raise SystemExit(f"Release commit {head[:7]} is not on origin; push the current branch first")
     return head
 
@@ -87,8 +83,8 @@ from fastcore.test import test_eq, test_fail
 test_eq(_require_release_branch('1.x'), '1.x')
 test_fail(lambda: _require_release_branch(''), contains='detached HEAD', exc=SystemExit)
 test_eq(_remote_shas('abc\trefs/heads/main\ndef\trefs/heads/1.x\n'), {'abc', 'def'})
-assert _is_ancestor('HEAD')
-test_fail(lambda: _check_changelog_base('__missing_release_tag__'), contains='--no-changelog', exc=SystemExit)
+_check_changelog_base(Git('.'), 'HEAD')
+test_fail(lambda: _check_changelog_base(Git('.'), '__missing_release_tag__'), contains='--no-changelog', exc=SystemExit)
 ```
 """
 
@@ -185,14 +181,14 @@ def _upload_dist(root: Path, verbose: bool, quiet: bool = False):
 
 
 async def _prepare_release(rel, no_changelog: bool, no_editor: bool, yes: bool):
+    _require_release_branch(rel.git.current_branch)
     if rel.cfg.gh_only: no_changelog = no_editor = True
     if not no_changelog: await rel.changelog()
-    if not no_editor: subprocess.run([os.environ.get("EDITOR", "nano"), rel.changefile])
+    if not no_editor: subprocess.run([os.environ.get("EDITOR", "nano"), rel.changefile], cwd=rel.cfg.root)
     if not yes and not input("Make release now? (y/n) ").lower().startswith("y"): sys.exit(1)
 
 
-def _commit_release(root: Path):
-    g = Git(root, raise_exc=True)
+def _commit_release(g: Git):
     if g.status(porcelain=True, untracked_files="no").strip(): g.commit("-am", "release")
     g.push()
 
@@ -209,7 +205,6 @@ def _tag_release(cfg: ShipConfig, version_src) -> str:
     "Push an annotated `v<version>` tag for CI publication, bump to the next dev version, and return without waiting for CI."
     version, _ = version_src
     version_copies(version, cfg.version_files)
-    os.chdir(cfg.root)
     g = Git(cfg.root, raise_exc=True)
     if g.status(porcelain=True, untracked_files="no").strip(): raise CliError("Uncommitted changes: commit or stash before releasing")
     if cfg.pyproject is not None and (changed := _refresh_artifacts(cfg)): _commit_artifacts(cfg.root, changed)
@@ -233,7 +228,7 @@ Run the full release workflow, individual changelog/PyPI/GitHub stages, or squas
 class Release:
     """Create `CHANGELOG.md` entries and GitHub releases for a `fastship` project.
 
-    Groups closed issues and pull requests under the fixed `breaking`, `enhancement`, and `bug` headings in `DEFAULT_LABEL_GROUPS`. Changes working directory to `cfg.root` during initialization.
+    Groups closed issues and pull requests under the fixed `breaking`, `enhancement`, and `bug` headings in `DEFAULT_LABEL_GROUPS`. Git operations use the project root without changing the working directory.
     """
     def __init__(
         self,
@@ -245,7 +240,7 @@ class Release:
         self.cfg = cfg or get_config()
         self.changefile = self.cfg.changelog_file
         self.groups = DEFAULT_LABEL_GROUPS
-        os.chdir(self.cfg.root)
+        self.git = Git(self.cfg.root, raise_exc=True)
         self.gh = _gh_api(token, self.cfg.root, owner, repo)
 
     async def _issues(self, label: str):
@@ -261,14 +256,13 @@ class Release:
         "Generate release notes from closed labeled GitHub issues since the latest GitHub release."
         from ghapi.core import APIError
         from packaging.version import Version
-        if not self.changefile.exists(): self.changefile.write_text(CHANGELOG_TMPL, encoding="utf-8")
         try: self.commit_date = (lr := await self.gh.repos.get_latest_release()).published_at
         except APIError as e:
             if e.status_code != 404: raise
             lr, self.commit_date = None, "2000-01-01T00:00:00Z"
         if lr:
-            run("git fetch --tags --quiet")
-            _check_changelog_base(lr.tag_name)
+            self.git.fetch("--tags", "--quiet")
+            _check_changelog_base(self.git, lr.tag_name)
             if Version(self.cfg.version) <= Version(lr.tag_name):
                 print(f"Error: Version bump required: expected: >{lr.tag_name}, got: {self.cfg.version}.")
                 raise SystemExit(1)
@@ -276,9 +270,9 @@ class Release:
         issues = await self._issue_groups()
         res += "\n\n".join(filter(None, (_issues_txt(*o) for o in zip(issues, self.groups.values()))))
         if debug: return res
-        updated = update_changelog(self.changefile.read_text(encoding="utf-8"), self.cfg.version, res)
-        self.changefile.write_text(updated, encoding="utf-8")
-        Git(self.cfg.root, raise_exc=True).add(str(self.changefile))
+        original = self.changefile.read_text(encoding="utf-8") if self.changefile.exists() else CHANGELOG_TMPL
+        self.changefile.write_text(update_changelog(original, self.cfg.version, res), encoding="utf-8")
+        self.git.add(str(self.changefile))
 
     def latest_notes(self) -> str:
         "Return the latest `## <version>` entry from `CHANGELOG.md`."
@@ -290,8 +284,8 @@ class Release:
         "Tag and create a GitHub release for `cfg.version` at the current pushed commit."
         notes = dict(generate_release_notes=True) if self.cfg.gh_only else dict(body=self.latest_notes())
         default = await self.gh.default_branch()
-        latest = "true" if _release_branch() == default else "false"
-        await self.gh.create_release(self.cfg.version, branch=_release_head(), make_latest=latest, **notes)
+        latest = "true" if _require_release_branch(self.git.current_branch) == default else "false"
+        await self.gh.create_release(self.cfg.version, branch=_release_head(self.git), make_latest=latest, **notes)
         return self
 
 
@@ -313,12 +307,11 @@ async def ship_release(
     """
     cfg, pub, version_src = _load_release_target()
     if pub == "tag": return _tag_release(cfg, version_src)
-    _release_branch()
     rel = Release(repo=repo, token=token, cfg=cfg)
     await _prepare_release(rel, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
     _stage_artifacts(cfg.root, _refresh_artifacts(cfg))
     if not cfg.gh_only: _build_dist(cfg, wheel_only=wheel_only)
-    _commit_release(cfg.root)
+    _commit_release(rel.git)
     version = version_src[0]
     await rel.release()
     print(f"GitHub release created: {version}")
@@ -361,10 +354,9 @@ async def ship_release_gh(
     yes: bool = False, # Release without prompting for confirmation
 ):
     "Update `CHANGELOG.md`, optionally edit it, commit and push tracked changes, and create a GitHub release."
-    _release_branch()
     rel = Release(repo=repo, token=token)
     await _prepare_release(rel, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
-    _commit_release(rel.cfg.root)
+    _commit_release(rel.git)
     print(f"GitHub release created: {(await rel.release()).cfg.version}")
 
 
@@ -387,10 +379,10 @@ async def ship_pr(
     ship-pr "Fix bug" --label bug --body notes.md
     ```
     """
-    g = Git(path, raise_exc=True)
+    g = Git(Path(path).expanduser(), raise_exc=True)
     if not g.exists: raise CliError("Not a git repository")
 
-    default = default_branch(path=Path(path))
+    default = default_branch(path=g.d)
 
     current = g.branch(show_current=True).strip()
     if current != default: raise CliError(f"Must be on {default} branch (currently on {current})")
@@ -408,15 +400,15 @@ async def ship_pr(
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", title.lower()).strip("-")[:50]
     if len(slug) == 50: slug = slug.rsplit("-", 1)[0]
     pr_branch = branch or f"pr/{slug}"
+    gh = _gh_api(token, g.d, repo=repo)
+    if body == "-": pr_body = sys.stdin.read().strip()
+    else: pr_body = Path(body).read_text(encoding="utf-8").strip() if body and "\n" not in body and os.path.exists(body) else body
     g.switch("-c", pr_branch)
 
     try:
         if has_changes: g.commit("-am", title)
         g.push("-u", "origin", pr_branch)
 
-        gh = _gh_api(repo=repo, token=token, root=Path(path))
-        if body == "-": pr_body = sys.stdin.read().strip()
-        else: pr_body = Path(body).read_text(encoding="utf-8").strip() if body and "\n" not in body and os.path.exists(body) else body
         pr = await gh.pulls.create(title=title, head=pr_branch, base=default, body=pr_body)
         print(f"Created PR #{pr.number}: {pr.html_url}")
 
