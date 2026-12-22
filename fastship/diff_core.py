@@ -1,6 +1,6 @@
 "Word-level terminal diffs of plain text, shared by file and notebook rendering."
 
-from fastcore.diff import MIN_RATIO, diff_lines
+from fastcore.diff import diff_lines
 from fastcore.utils import *
 
 __all__ = ['MAXLEN', 'truncate', 'render_line', 'render_source_diff', 'render_file_diff']
@@ -43,6 +43,7 @@ def _span_width(spans, color): return sum(len(t)+(4 if k!=' ' and not color else
 
 # chkstyle: ignore
 def _render_spans(spans, maxlen, color):
+    if spans[-1][1]=='\n': spans = spans[:-1]  # The missing-newline notice follows the diff.
     total = sum(len(t) for _,t in spans)
     start,end = 0,total
     if maxlen and _span_width(spans, color)+1>maxlen:
@@ -77,9 +78,9 @@ def render_source_diff(
     final_newline=True # Distinguish a missing final newline (unnecessary for notebook cells)?
 ):
     "Render source changes, cropping long word-diff lines around the first change."
-    rows = diff_lines(old_source, new_source, context=context, final_newline=final_newline, min_ratio=MIN_RATIO)
+    rows = diff_lines(old_source, new_source, context=context, final_newline=final_newline)
     if not rows: return ''
-    res = [_render_spans(spans, maxlen, color) if kind=='!' else render_line(kind+''.join(t for _,t in spans), maxlen, color)
+    res = [_render_spans(spans, maxlen, color) if kind=='!' else render_line(kind+spans[0][1], maxlen, color)
         for kind,spans in rows]
     if final_newline:
         for name,text in (('old',old_source), ('new',new_source)):
