@@ -23,8 +23,10 @@ def test_long_line_changes():
 
 
 def test_final_newline():
-    assert 'new file' in render_source_diff('hello\n', 'hello')
-    assert 'old file' in render_source_diff('hello', 'hello\n')
+    removed = render_source_diff('hello\n', 'hello')
+    assert 'new file' in removed and len(removed.splitlines()) == 3
+    added = render_source_diff('hello', 'world\n')
+    assert 'old file' in added and '\n\n' not in added
 
 
 def test_render_file_diff(tmp_path):
