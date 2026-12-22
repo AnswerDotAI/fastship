@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.40
+
+### Bug Fixes
+
+- Fix extra line breaks in diffs when the final newline changes ([#84](https://github.com/AnswerDotAI/fastship/pull/84)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.39
 
 ### New Features
