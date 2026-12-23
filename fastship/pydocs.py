@@ -89,8 +89,8 @@ def clean_doc_md(
     ```
     """
     if '{python' not in txt: return txt
-    from .core import _prep_code
-    return re.sub(r'\n{3,}', '\n\n', rewrite(txt, dict(code_block=_prep_code))).strip()
+    from .core import python_block
+    return re.sub(r'\n{3,}', '\n\n', rewrite(txt, dict(code_block=python_block))).strip()
 
 
 """## Rendering modules and shortcodes

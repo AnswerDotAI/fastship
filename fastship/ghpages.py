@@ -17,12 +17,13 @@ from fastcore.utils import *
 from fastcore.project import project_root
 from fastcore.script import call_parse
 
-from .config import find_pkg_path, gh_only, is_maturin_project, toml_set
+from .config import find_pkg_path, gh_only, project_type, toml_set
 from .release import _gh_api
 
 __all__ = ["ship_pages", "docs_workflow", "fastws_docs_install"]
 
 _DOCS_ACTION = "AnswerDotAI/workflows/ship-docs@master"
+_RUNNER = "ubuntu-latest"
 
 
 def fastws_docs_install(
@@ -32,13 +33,10 @@ def fastws_docs_install(
     return f"uv pip install --system --config-settings-package {proj}:metadata-only=1 -e . fastws-cli\ncargo develop"
 
 
-def _is_rust(root: Path, data: dict) -> bool: return (root / "Cargo.toml").exists() or is_maturin_project(data)
-
-
 def docs_workflow(
     rust: bool = False, # Include Rust toolchain and sccache settings for maturin/PyO3 projects
     install: str = None, # Optional custom install shell script (`""` skips package installation)
-    runner: str = "ubuntu-latest", # GitHub Actions runner label (e.g. `"macos-latest"`)
+    runner: str = _RUNNER, # GitHub Actions runner label (e.g. `"macos-latest"`)
     action: str = _DOCS_ACTION, # Composite GitHub Action building and deploying docs
 ) -> str: # Rendered `.github/workflows/docs.yml` YAML text
     """Build the `.github/workflows/docs.yml` workflow YAML for GitHub Pages deployment.
@@ -57,24 +55,31 @@ def docs_workflow(
     return tmpl.replace("__RUNNER__", runner).replace("__ACTION__", action).replace("__WITH__", with_block)
 
 
+def _write_docs_workflow(root: Path, package: dict | None, runner: str = _RUNNER):
+    "Create the workflow from the installable package's pyproject, or use None for a site without a package."
+    wf = root / ".github/workflows/docs.yml"
+    if wf.exists(): return
+    rust = package is not None and project_type(root, package) == "rust"
+    install = "" if package is None else None
+    if rust and "fastws.build_backend" in (nested_idx(package, "build-system", "build-backend") or ""):
+        install = fastws_docs_install(nested_idx(package, "project", "name") or root.name)
+    wf.mk_write(docs_workflow(rust=rust, install=install, runner=runner))
+
+
 @call_parse
 async def ship_pages(
     token: str = None, # GitHub token (else `$FASTSHIP_TOKEN`, `./token`, or `$GITHUB_TOKEN`)
-    runner: str = "ubuntu-latest", # GitHub Actions runner label (e.g. `"macos-latest"`)
+    runner: str = _RUNNER, # Runner when creating a new workflow (e.g. `"macos-latest"`)
 ) -> str: # Published GitHub Pages URL
     """Configure GitHub Pages Actions docs deployment and enable Pages on the GitHub repository.
 
-    Creates `.github/workflows/docs.yml` when absent (adding Rust or `fastws` install steps for maturin projects). Enables GitHub Pages with `build_type="workflow"` (updating existing legacy Pages sites on HTTP 409), sets the repository homepage, fills `[project.urls].Documentation` if unset, and adds `[project.entry-points.fastship]` for Python packages.
+    Creates `.github/workflows/docs.yml` only when absent. To change the runner of an existing workflow, edit that file. Enables GitHub Pages with `build_type="workflow"` (updating existing legacy Pages sites on HTTP 409), sets the repository homepage, fills `[project.urls].Documentation` if unset, and adds `[project.entry-points.fastship]` for Python packages.
     """
     from ghapi.core import APIError
     root, data, pyproj = project_root()
     gh = _gh_api(token=token, root=root)
     skip_install = not data or nested_idx(data, "tool", "maturin", "bindings") == "bin" or gh_only(root, data)
-    rust = not skip_install and _is_rust(root, data)
-    backend = nested_idx(data, "build-system", "build-backend") or ""
-    install = "" if skip_install else (fastws_docs_install(nested_idx(data, "project", "name") or root.name) if rust and "fastws.build_backend" in backend else None)
-    wf = root / ".github" / "workflows" / "docs.yml"
-    if not wf.exists(): wf.mk_write(docs_workflow(rust=rust, install=install, runner=runner))
+    _write_docs_workflow(root, None if skip_install else data, runner)
     try: pages = await gh.repos.create_pages_site(build_type="workflow")
     except APIError as e:
         if e.status_code != 409: raise

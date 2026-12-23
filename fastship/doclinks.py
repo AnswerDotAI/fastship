@@ -24,7 +24,7 @@ assert _get_exps('fastcore.net')['urlread']
 # - order: 7
 # - title: Symbol links
 
-import functools, importlib, os, types
+import functools, importlib, types
 from contextlib import contextmanager
 from importlib.metadata import entry_points
 from pathlib import Path
@@ -36,8 +36,8 @@ from fastcore.project import set_py_var
 from fastcore.pyparse import parse_py, parse_py_file, patch_targets
 from pyskills.core import find_spec_noimport
 
-from .config import get_config, modidx_settings, nbpath2html, norm_mod
-from .pydocs import _doc_items, py_page_specs
+from .config import get_config, modidx_settings, norm_mod
+from .pydocs import _doc_items
 
 __all__ = ['DocLookup', 'mod_syms', 'write_modidx', 'write_pkg_docs', 'patch_name', 'nbglob', 'nbglob_cli']
 
@@ -288,13 +288,23 @@ def _py_cells(p, txt):
         cells.append((parts[0][1:], code.removesuffix('\n')))
     return m.group(1) if m else '', cells
 
-def _get_modidx(py_path: Path, code_root: Path, ship_path: Path) -> dict:
-    "Get module symbol index for an exported Python source file."
-    nb, cells = _py_cells(py_path, py_path.read_text(encoding='utf-8'))
-    if not cells or 'auto' in nb: return {}
-    rel = py_path.resolve().relative_to(code_root)
-    mod_name = '.'.join(rel.with_suffix('').parts)
-    loc = nbpath2html((py_path.parent/nb).resolve().relative_to(ship_path)).as_posix()
+def notebook_exports(pkg_path, inputs):
+    "Map exported modules to their selected HTML destination, Python path and source."
+    if not inputs.notebooks: return {}
+    root, exports = Path(pkg_path).resolve(), {}
+    pages = {inputs.root / p.rel: p.dest for p in inputs.docs}
+    for py in sorted(root.rglob('*.py')):
+        if py.name.startswith('_'): continue
+        text = py.read_text(encoding='utf-8')
+        if not (m := _RE_SRC_NB.search(text)): continue
+        if dest := pages.get((py.parent / m[1]).resolve()):
+            name = '.'.join(py.relative_to(root.parent).with_suffix('').parts)
+            exports[name] = dest, py, text
+    return exports
+
+
+def _nb_syms(mod_name, loc, rel, text):
+    _, cells = _py_cells(rel, text)
     d = {}
     def _stor(nm):
         for n in L(nm): d[f'{mod_name}.{n}'] = (f'{loc}#{n.lower()}', rel.as_posix())
@@ -306,27 +316,19 @@ def _get_modidx(py_path: Path, code_root: Path, ship_path: Path) -> dict:
     return {mod_name: d} if d else {}
 
 
-def _build_modidx(dest: str | Path = None, ship_path: str | Path = None, skip_exists: bool = False) -> Path | None:
-    "Build `pkg/_modidx.py` indexing both notebook-exported cells and hand-written `.py` modules."
-    if os.environ.get('IN_TEST', 0): return None
-    cfg = get_config(dest) if dest else get_config()
-    dest = Path(dest or cfg.lib_path).resolve()
-    if not dest.exists(): return None
-    idxfile = dest/'_modidx.py'
-    if skip_exists and idxfile.exists(): return None
-    sp = Path(ship_path).resolve() if ship_path else cfg.ship_path
-    syms = {}
-    code_root = dest.parent.resolve()
-    if sp and sp.exists():
-        for file in globtastic(dest, file_glob='*.py', skip_file_re='^_', skip_folder_re=r'\.ipynb_checkpoints'):
-            try: syms.update(_get_modidx((dest.parent/file).resolve(), code_root, ship_path=sp))
-            except ValueError: pass
+def _refresh_modidx(cfg):
+    "Use one page inventory for the symbol links and the installed documentation catalog."
+    from .llms import page_catalog
+    from .pages import SiteFiles
+    from .site import ProjectPages
+    dest, excl = cfg.lib_path, cfg.get('exclude')
     eps = nested_idx(cfg.data, 'project', 'entry-points') or {}
-    if not syms and 'fastship' not in eps: return None
-    excl = set(L(cfg.get('exclude')))
-    _, mod_pages, _ = py_page_specs(cfg.root, dest, docs_dir=sp, excl=excl, data=cfg.data)
-    if mod_pages:
-        for mod_nm, d in mod_syms(mod_pages).items(): syms.setdefault(mod_nm, d)
-    if not syms: return None
-    settings = modidx_settings(cfg.root, cfg.data, dest, cfg.ship)
-    return write_modidx(dest, syms, settings)
+    project = ProjectPages(cfg.root, SiteFiles(cfg.ship_path, excl), dest, excl, cfg.data, cfg.ship)
+    if not project.exports and 'fastship' not in eps and not (dest/'_modidx.py').is_file(): return
+    syms = mod_syms(project.modules)
+    for name, (loc, py, text) in project.exports.items():
+        syms.update(_nb_syms(name, loc, py.relative_to(dest.parent), text))
+    settings = modidx_settings(cfg)
+    tree = page_catalog(cfg.root, cfg.ship_path, dest, cfg.ship, project.pages(), project.urls)
+    changed = write_modidx(dest, syms, settings)
+    return write_pkg_docs(dest, tree) or changed

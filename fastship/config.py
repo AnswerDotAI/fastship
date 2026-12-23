@@ -33,7 +33,7 @@ import tomlkit
 from dataclasses import dataclass, field
 from itertools import dropwhile
 from typing import Literal
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlparse
 
 from fastcore.all import *  # Path, nested_idx, partial, run, repo_details, call_parse, CliError, write_if_changed
 from fastcore.nbio import is_export_call, read_nb
@@ -245,13 +245,12 @@ def _manifest_meta(root: Path, data: dict, ship: dict) -> dict:
     lib_name = proj.get("name") or root.name
     auths = proj.get("authors") or [{}]
     a0 = auths[0] if isinstance(auths[0], dict) else {}
-    manifest = {"project": proj}
-    urls = _urls(manifest)
-    owner, rnm = repo_slug(root, manifest)
+    urls = _urls({"project": proj})
+    owner, rnm = _repo_slug(root, urls)
     git_u = (urls.get("repository") or urls.get("source") or (gh_url(owner, rnm) if owner and rnm else "")).rstrip("/")
-    doc_u = ship.get("site_url") or docs_base_url(root, manifest, ship=ship)
+    doc_u = ship.get("site_url") or _docs_url(root, urls, (owner, rnm))
     u = urlparse(doc_u or "")
-    doc_host = f"{u.scheme}://{u.netloc}" if u.scheme else ""
+    doc_host = f"{u.scheme}://{u.netloc}" if u.scheme and u.netloc else ""
     doc_baseurl = u.path.rstrip("/") or "/"
     out = ship.get("output")
     output = out if isinstance(out, Path) else (root / (out or "_docs")).resolve()
@@ -496,7 +495,10 @@ def repo_slug(root: str | Path, data: dict = None) -> tuple[str | None, str | No
     "Infer `(owner, repo)` from `[project.urls]` GitHub links, falling back to git `origin` remote."
     root = Path(root).expanduser().resolve()
     if data is None and (root / PYPROJ).is_file(): data = (root / PYPROJ).read_toml()
-    urls = _urls(data or {})
+    return _repo_slug(root, _urls(data))
+
+
+def _repo_slug(root, urls):
     for k in ("repository", "source", "homepage"):
         if "github.com/" in (u := urls.get(k, "")):
             try:
@@ -547,21 +549,20 @@ def docs_base_url(
     "Return the published docs base URL from `site-url`, `[project.urls].Documentation`, or inferred GitHub Pages URL."
     root, data, ship = _proj_data(root, data, ship)
     if site := ship.get("site_url"): return str(site).rstrip("/") + "/"
-    if doc := _urls(data).get("documentation"): return doc.rstrip("/") + "/"
-    owner, repo = repo_slug(root, data)
+    return _docs_url(root, _urls(data))
+
+
+def _docs_url(root, urls, slug=None):
+    if doc := urls.get("documentation"): return doc.rstrip("/") + "/"
+    owner, repo = slug or _repo_slug(root, urls)
     return pages_url(owner, repo) if owner and repo else ""
 
 
-def modidx_settings(root: str | Path, data: dict = None, pkg_path: Path = None, ship: dict = None) -> dict:
-    "Build the `settings` dict stored inside `pkg/_modidx.py`."
-    root, data, ship = _proj_data(root, data, ship)
-    if pkg_path is None: pkg_path = find_pkg_path(root, data, ship)
-    site = docs_base_url(root, data, ship)
-    u = urlsplit(site) if site else None
-    owner, repo = repo_slug(root, data)
-    s = {"branch": branch(ship, path=root), "lib_path": Path(pkg_path).resolve().relative_to(root).as_posix()}
-    if owner and repo: s["git_url"] = gh_url(owner, repo)
-    if u and u.scheme and u.netloc: s |= {"doc_host": f"{u.scheme}://{u.netloc}", "doc_baseurl": u.path.rstrip("/") or "/"}
+def modidx_settings(cfg: ShipConfig) -> dict:
+    "Build the settings for `pkg/_modidx.py` from the resolved project configuration."
+    s = dict(branch=cfg.branch, lib_path=cfg.lib_path.relative_to(cfg.root).as_posix())
+    if cfg.user and cfg.repo: s['git_url'] = gh_url(cfg.user, cfg.repo)
+    if cfg.doc_host: s |= dict(doc_host=cfg.doc_host, doc_baseurl=cfg.doc_baseurl)
     return s
 
 

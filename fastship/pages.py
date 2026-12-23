@@ -30,15 +30,15 @@ from contextlib import contextmanager, redirect_stdout
 from fnmatch import fnmatch
 from io import StringIO
 from fastcore.utils import *
-from fastcore.nbio import read_nb, mk_cell, frontmatter_cells
+from fastcore.nbio import read_nb, frontmatter_cells
 from fastcore.parallel import parallel
 from fastgit import Git
-from aidialog.dialog import Dialog, Message
+from aidialog.dialog import Dialog
 from aidialog.ipynb import unhome_atts
 from execnb.shell import CaptureShell
 from mdhtml import rewrite
 from .config import CFG_FILE, page_nm, _RE_PREFIX as _re_prefix, _parse_order
-from .core import dlg2md, msg2md, snake_keys, dashes
+from .core import dlg2md, python_block, snake_keys, dashes
 
 # %% #e1d3e136
 def _prefix_order(rel):
@@ -221,23 +221,6 @@ def _qmd_meta(meta):
     ex_meta = {k: str(v).lower() if isinstance(v, bool) else str(v) for k in ('echo', 'output', 'include', 'error') if (v := ex.get(k)) is not None}
     return {'nbdev': ex_meta} if ex_meta else {}
 
-# %% #1c152837
-def _run_qmd_block(node, run_code, m_meta, run_default):
-    if node.get('lang') != '{python}': return None
-    m = Message(node['text'], meta=m_meta)
-    do_run = (ev != 'false') if (ev := m.directive('eval')) is not None else run_default
-    outs = []
-    if do_run:
-        c = mk_cell(m.content, metadata=m.meta)
-        c.remove_directives()
-        outs = run_code(c.source)
-        if m.directive('error') != 'true' and (err := first(o for o in outs if o.get('output_type') == 'error')):
-            raise RuntimeError(f"{err.get('ename', 'Error')}: {err.get('evalue', '')}")
-    if m.directive('hide') not in (None, 'false') or m.directive('include') == 'false': return ''
-    m.output = outs
-    res = msg2md(m, lang='python')
-    return (res + re.search(r'[\r\n]*$', node['source'])[0]) if res else ''
-
 # %% #eebbff9b
 def _exec_qmd(src:str, execute:bool, path):
     fm_d, body = frontmatter(src)
@@ -248,7 +231,7 @@ def _exec_qmd(src:str, execute:bool, path):
         if sh is None: sh = CaptureShell()
         return sh.run(code)
     with on_sys_path(path):
-        try: return fm + rewrite(body, dict(code_block=partial(_run_qmd_block, run_code=_run_code, m_meta=m_meta, run_default=run_default)))
+        try: return fm + rewrite(body, dict(code_block=partial(python_block, run_code=_run_code, meta=m_meta, run_default=run_default)))
         finally:
             if sh is not None: sh.close()
 

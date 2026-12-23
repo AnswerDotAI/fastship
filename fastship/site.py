@@ -29,7 +29,7 @@ Docs: https://ship.fast.ai/api/site.md"""
 # %% auto #0
 __all__ = ['DEFAULTS', 'SRC_EXTS', 'DOC_EXTS', 'DEFAULT_OUT', 'SOCIAL', 'BLOCK_KEYS', 'SITE_KEYS', 'PAGE_KEYS', 'Site', 'Section',
            'relhref', 'filter_nav', 'dest_href', 'page_index', 'resolve_nav', 'resolve_output', 'SiteSource',
-           'discover_project_pages', 'Linker', 'alias_path', 'redirect_html', 'unknown_keys']
+           'ProjectPages', 'discover_project_pages', 'Linker', 'alias_path', 'redirect_html', 'unknown_keys']
 
 # %% #3e5dc2d7
 import posixpath, shutil, warnings
@@ -328,20 +328,27 @@ def _synth_proj_pages(proj, r, pages, settings, md=None):
     if any(str(Path(p.rel).parent) == 'api' for p in pages) and not any(p.rel.startswith('api/index.') for p in pages):
         pages.append(Page('api/index.md', '---\ntitle: API\norder: 900\n---\n'))
 
-def _proj_specs(proj, pkg_path, inputs, excl, data, api_dir):
-    if not pkg_path: return [], {}, {}
-    from fastship.llms import _nb_mod_urls
-    from fastship.pydocs import py_page_specs
-    specs, mod_pages, py_urls = py_page_specs(proj, pkg_path, pages=inputs.pages, excl=excl, data=data, api_dir=api_dir)
-    return specs, mod_pages, _nb_mod_urls(pkg_path, inputs) | py_urls
+class ProjectPages:
+    "Page destinations, module URLs and sources for one project, before executing notebooks or scripts."
+    def __init__(self, proj, inputs, pkg_path, excl, data, settings):
+        from fastship.doclinks import notebook_exports
+        from fastship.pydocs import py_page_specs
+        self.inputs, self.proj, self.settings = inputs, Path(proj).expanduser().resolve(), settings
+        self.exports = notebook_exports(pkg_path, inputs) if pkg_path else {}
+        self.specs, self.modules, urls = py_page_specs(self.proj, pkg_path, pages=inputs.pages, excl=excl, data=data,
+            api_dir=settings.get('api_dir')) if pkg_path else ([], {}, {})
+        self.urls = {m:Path(dest).with_suffix('.md').as_posix() for m,(dest,_,_) in self.exports.items()} | urls
+
+    def pages(self):
+        "All selected pages, including API pages and synthetic indexes."
+        pages = self.inputs.pages + [page for _,_,page in self.specs]
+        _synth_proj_pages(self.proj, self.proj, pages, self.settings)
+        return pages
 
 def discover_project_pages(proj, docs_dir=None, pkg_path=None, excl=None, data=None, settings=None):
-    "Discover all project pages (content, uncovered `.py` API pages, and synthetic indexes) and `mod_urls` without executing or importing."
-    proj, inputs = Path(proj).expanduser().resolve(), SiteFiles(docs_dir, excl)
-    specs, _, mod_urls = _proj_specs(proj, pkg_path, inputs, excl, data, (settings or {}).get('api_dir'))
-    pages = inputs.pages + [page for _, _, page in specs]
-    _synth_proj_pages(proj, proj, pages, settings or {})
-    return pages, mod_urls
+    "Discover all project pages and module URLs without executing or importing the project."
+    project = ProjectPages(proj, SiteFiles(docs_dir, excl), pkg_path, excl, data, settings or {})
+    return project.pages(), project.urls
 
 # %% #778f6912
 def _linkify_md(txt, lookup):
@@ -363,19 +370,18 @@ def _local_libs(data, pkg_nm):
 def _proj_setup(src:SiteSource, settings, inputs, nbproc=None, mdproc=None):
     from fastship.doclinks import DocLookup, mod_syms
     from fastship.pydocs import mod_page
-    excl = settings.get('exclude')
-    specs, mod_pages, mod_urls = _proj_specs(src.proj, src.pkg, inputs, excl, src.data, settings.get('api_dir'))
+    project = ProjectPages(src.proj, inputs, src.pkg, settings.get('exclude'), src.data, settings)
     libs = _local_libs(src.data, src.pkg.name if src.pkg else None)
-    extra = mod_syms(mod_pages) if mod_pages else None
+    extra = mod_syms(project.modules) if project.modules else None
     proc = None if nbproc is False else nbproc
     if nbproc is None and inputs.notebooks:
         proc = DocProc(local_libs=libs, extra=extra)
     lookup = DocLookup(strip_libs=libs or None, local_libs=libs, extra=extra) if (libs or extra) else None
-    auto = [(page.rel, mod_page(m, path=py, lookup=lookup)) for m, py, page in specs]
+    auto = [(page.rel, mod_page(m, path=py, lookup=lookup)) for m, py, page in project.specs]
     def md(txt, rel):
         if not (proc and rel.endswith('.ipynb')): txt = _linkify_md(txt, lookup)
         return mdproc(txt, rel) if mdproc else txt
-    return proc, md, auto, mod_urls
+    return proc, md, auto, project.urls
 
 # %% #1cb7d7cb
 @patch(cls_method=True)
