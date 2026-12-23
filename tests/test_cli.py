@@ -3,10 +3,13 @@ from pathlib import Path
 from fastcore.test import expect_fail
 from fastcore.utils import working_directory
 from watchdog.events import FileModifiedEvent, FileMovedEvent, DirModifiedEvent, DirDeletedEvent
-from fastship.cli import ship_docs, _rebuild, preview_change, _watch_changes
+from fastship.cli import ship_docs, ship_readme, _rebuild, preview_change, _watch_changes
 from fastcore.nbio import read_nb, write_nb
+from fastcore.pyparse import parse_py_file
 from fastship.config import SHIP_KEYS, read_ship_cfg, toml_set
 from fastship.export import ship_export
+from fastship.llms import project_llms
+from fastship.pages import Page
 from fastship.scaffold import ship_new
 from fastship.pydocs import py_page_specs
 from fastship.site import PAGE_KEYS, SITE_KEYS, Site, SiteSource, discover_project_pages, unknown_keys
@@ -91,19 +94,40 @@ def test_notebook_starter_exports(tmp_path):
     write_nb(nb, src)
     ship_export(root)
     assert 'library.html#hello' in index.read_text()
+    nb.cells[0].source += '\n- draft: true'
+    write_nb(nb, src)
+    toml_set(root/'pyproject.toml', 'tool.fastship', {'draft-mode':'unlinked', 'sidebar-links':['00_core.ipynb']})
+    (index.parent/'skill.py').write_text('"""Example package."""')
+    ship_export(root)
+    assert parse_py_file(index).literals['docs'] == {}
+    assert 'demo_zig.core' not in project_llms(root)[0]['llms.txt']
+    home = Page('index.md', '# Overview')
+    assert 'demo_zig.core' in project_llms(root, ship={}, pages=[home], mod_urls={})[0]['llms.txt']
     toml_set(root/'pyproject.toml', 'tool.fastship', {'exclude':['00_core.ipynb']})
     ship_export(root)
     assert 'demo_zig.core.hello' not in index.read_text()
+    ship_readme(root)
+    intro = root/'index.ipynb'
+    nb = read_nb(root/'ship/index.ipynb')
+    nb.cells[-1].source += '\n\nProject introduction.'
+    write_nb(nb, intro)
+    ship_export(intro)
+    assert 'Project introduction.' in (root/'README.md').read_text()
 
 
 def test_native_site_defaults(tmp_path):
-    (tmp_path/'Cargo.toml').write_text('[package]\nname = "cards"\ndescription = "A card game"\n')
-    docs = tmp_path/'docs'
+    desc = 'Play "🂡"'
+    root = ship_new('cards', kind='crate', description=desc, gh_org='example', path=tmp_path)
+    docs = root/'docs'
     docs.mkdir()
     (docs/'index.md').write_text('# Rules')
     site = Site.from_dir(docs)
-    assert (site.settings.title, site.settings.description) == ('cards', 'A card game')
+    assert (site.settings.title, site.settings.description) == ('cards', desc)
+    (root/'DEV.md').write_text('# Development')
+    assert site.linker(site.pages[0])('DEV.md').startswith('https://github.com/example/cards/blob/')
     assert not Site.from_dir(docs, py_docs=False).settings.get('title')
+    guide = ship_new('guide', kind='site', description=desc, path=tmp_path)
+    assert SiteSource(guide).ship['description'] == desc
 
 
 def test_py_page_placement_and_order(tmp_path):

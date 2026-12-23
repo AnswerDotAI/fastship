@@ -24,7 +24,7 @@ __all__ = [
     "branch", "parse_repo", "repo_slug", "repo_branch", "repo_blob_base", "git_cmd",
     "gh_url", "pages_url", "docs_base_url", "modidx_settings", "project_defaults", "toml_set",
     "page_nm", "create_output", "show_src", "nbpath2html", "nbpath2docurl",
-    "is_export_call", "update_init_mdoc", "import_obj", "write_cells",
+    "is_export_call", "update_init_mdoc", "import_obj", "import_objs", "write_cells",
 ]
 
 from collections.abc import Callable
@@ -74,7 +74,10 @@ def parse_ship_cfg(
     path: str | Path = CFG_FILE, # Path shown in error messages
 ) -> dict: # Snake-case settings dict with resolved `output` when set
     "Parse `ship.toml` TOML `text` into snake-case settings with an absolute `output` path; empty text gives `{}`."
-    res = tomllib.loads(text) if text.strip() else {}
+    return _ship_settings(tomllib.loads(text), root, path)
+
+
+def _ship_settings(res, root, path):
     if not isinstance(res, dict): raise ValueError(f"{path} must contain a TOML table")
     res = snake_keys(res)
     if out := res.get("output"): res["output"] = (Path(root).expanduser() / Path(out).expanduser()).resolve()
@@ -90,14 +93,12 @@ def read_ship_cfg(
     pyproj = root / PYPROJ
     if data is None and pyproj.is_file(): data = pyproj.read_toml()
     st = root / CFG_FILE
-    fs = ((data or {}).get("tool") or {}).get("fastship")
-    if st.is_file() and fs is not None: raise ValueError(f"Configure fastship in either {st} or [tool.fastship] in {pyproj}, not both")
-    if st.is_file(): return parse_ship_cfg(st.read_text(encoding="utf-8"), root, st), st
-    if fs is not None:
-        res = snake_keys(dict(fs))
-        if out := res.get("output"): res["output"] = (root / Path(out).expanduser()).resolve()
-        return res, (pyproj if pyproj.is_file() else None)
-    return {}, None
+    settings = nested_idx(data or {}, "tool", "fastship")
+    if st.is_file():
+        if settings is not None: raise ValueError(f"Configure fastship in either {st} or [tool.fastship] in {pyproj}, not both")
+        return parse_ship_cfg(st.read_text(encoding="utf-8"), root, st), st
+    if settings is None: return {}, None
+    return _ship_settings(settings, root, pyproj), (pyproj if pyproj.is_file() else None)
 
 
 def ship_cfg(
@@ -117,21 +118,16 @@ def _version_files(root: Path, ship: dict) -> list[Path]:
     return [root / o for o in files]
 
 
-def _cargo_version_section(manifest: Path) -> str:
-    "The version section in `Cargo.toml`: package, inherited workspace, or virtual workspace."
+def _cargo_version_source(manifest: Path) -> tuple[str, Callable]:
+    "Read and update the version in `[package]` or `[workspace.package]`."
     data = manifest.read_toml()
     ver = (data.get("package") or {}).get("version")
     inherited = isinstance(ver, dict) and ver.get("workspace") is True
     virtual = "workspace" in data and "package" not in data
-    return "workspace.package" if inherited or virtual else "package"
-
-
-def _cargo_version(manifest: Path) -> str:
-    "Read the version from `Cargo.toml`, following `version.workspace = true` to `[workspace.package]`."
-    sec = _cargo_version_section(manifest)
-    ver = nested_idx(manifest.read_toml(), *sec.split("."), "version")
+    sec = "workspace.package" if inherited or virtual else "package"
+    ver = nested_idx(data, *sec.split("."), "version")
     if not isinstance(ver, str) or not ver: raise ValueError(f"Could not find [{sec}].version in {manifest}")
-    return ver
+    return ver, lambda v: toml_set(manifest, sec, {"version": v})
 
 
 def _read_version(init_file: Path) -> str:
@@ -140,8 +136,8 @@ def _read_version(init_file: Path) -> str:
     return v
 
 
-def _urls(data: dict) -> dict[str, str]:
-    return {k.lower(): v.strip() for k, v in (nested_idx(data or {}, "project", "urls") or {}).items() if isinstance(v, str)}
+def _urls(proj: dict) -> dict[str, str]:
+    return {k.lower(): v.strip() for k, v in (proj.get("urls") or {}).items() if isinstance(v, str)}
 
 
 """## Configuration
@@ -245,21 +241,19 @@ def _manifest_meta(root: Path, data: dict, ship: dict) -> dict:
     lib_name = proj.get("name") or root.name
     auths = proj.get("authors") or [{}]
     a0 = auths[0] if isinstance(auths[0], dict) else {}
-    urls = _urls({"project": proj})
-    owner, rnm = _repo_slug(root, urls)
-    git_u = (urls.get("repository") or urls.get("source") or (gh_url(owner, rnm) if owner and rnm else "")).rstrip("/")
-    doc_u = ship.get("site_url") or _docs_url(root, urls, (owner, rnm))
+    urls = _urls(proj)
+    owner, repo = _repo_slug(root, urls)
+    git_u = (urls.get("repository") or urls.get("source") or (gh_url(owner, repo) if owner and repo else "")).rstrip("/")
+    doc_u = ship.get("site_url") or _docs_url(root, urls, (owner, repo))
     u = urlparse(doc_u or "")
     doc_host = f"{u.scheme}://{u.netloc}" if u.scheme and u.netloc else ""
     doc_baseurl = u.path.rstrip("/") or "/"
-    out = ship.get("output")
-    output = out if isinstance(out, Path) else (root / (out or "_docs")).resolve()
     return dict(lib_name=lib_name, title=str(ship.get("title") or lib_name),
         description=str(ship.get("description") or proj.get("description") or ""),
         keywords=list(proj.get("keywords") or []), min_python=str(proj.get("requires-python") or ">=3.11").lstrip(">="),
         author=a0.get("name"), author_email=a0.get("email"),
-        git_url=git_u, doc_url=doc_u, user=owner or "", repo=rnm or "",
-        doc_host=doc_host, doc_baseurl=doc_baseurl, output=output)
+        git_url=git_u, doc_url=doc_u, user=owner or "", repo=repo or "",
+        doc_host=doc_host, doc_baseurl=doc_baseurl)
 
 
 def get_config(
@@ -272,28 +266,22 @@ def get_config(
     try: ftype, marker = find_project(Path(start) if start else None)
     except FileNotFoundError:
         root = Path(start or ".").expanduser().resolve()
-        return ShipConfig(root=root, pyproject=None, data={}, branch=branch({}, path=root),
-            changelog_file=root / "CHANGELOG.md", version_files=[], pkg=None, pkg_path=None, init_file=None,
-            wheel_only=False, ship={}, ship_file=None, ship_path=ship_src_dir(root, {}, {}), **_manifest_meta(root, {}, {}))
-    root = marker.parent
-    pyproj = marker if ftype == "py" else None
-    data = pyproj.read_toml() if pyproj else {}
-    ship, ship_file = read_ship_cfg(root, data)
+        pyproj, data, ship, ship_file = None, {}, {}, None
+    else:
+        root = marker.parent
+        pyproj = marker if ftype == "py" else None
+        data = pyproj.read_toml() if pyproj else {}
+        ship, ship_file = read_ship_cfg(root, data)
     if ship.get("release") not in (None, "tag"): raise ValueError('fastship release must be "tag" when set')
-    pkg = pkg_path = init_file = None
-    if pyproj is not None:
-        if gh_only(root, data, ship):
-            if is_uv_workspace(data): raise CliError(f"{pyproj} is a uv workspace root. It has no package to release.")
-        else:
-            try: pkg_path = find_pkg_path(root, data, ship)
-            except FileNotFoundError:
-                if lp := ship.get("lib_path") or norm_mod((data.get("project") or {}).get("name", "")): pkg_path = (root / lp).resolve()
-                else: raise
-            pkg, init_file = pkg_path.name, pkg_path / INIT_PY
+    pkg = init_file = None
+    pkg_path = _package_path(root, data, ship) if pyproj else None
+    if pkg_path: pkg, init_file = pkg_path.name, pkg_path / INIT_PY
+    elif is_uv_workspace(data): raise CliError(f"{pyproj} is a uv workspace root. It has no package to release.")
+    output = ship.get("output") or (root / SHIP_DEFAULTS["output"]).resolve()
     return ShipConfig(root=root, pyproject=pyproj, data=data, branch=branch(ship, path=root),
-        changelog_file=root / ship.get("changelog_file", "CHANGELOG.md"), version_files=_version_files(root, ship),
-        pkg=pkg, pkg_path=pkg_path, init_file=init_file, wheel_only=bool(ship.get("wheel_only", False)),
-        ship=ship, ship_file=ship_file, ship_path=ship_src_dir(root, ship, data), **_manifest_meta(root, data, ship))
+        changelog_file=root / ship.get("changelog_file", SHIP_DEFAULTS["changelog_file"]), version_files=_version_files(root, ship),
+        pkg=pkg, pkg_path=pkg_path, init_file=init_file, wheel_only=bool(ship.get("wheel_only")), output=output,
+        ship=ship, ship_file=ship_file, ship_path=ship_src_dir(root, ship), **_manifest_meta(root, data, ship))
 
 
 "## Version bumping"
@@ -311,17 +299,16 @@ def version_source(cfg: ShipConfig) -> tuple[str, Callable]:
             if proj.get("version") is not None: raise ValueError(f"{cfg.pyproject} must use Cargo.toml for ship-rs versions; remove [project].version")
             dyn = proj.get("dynamic") or []
             if not isinstance(dyn, list) or "version" not in dyn: raise ValueError(f'{cfg.pyproject} must set [project].dynamic = ["version"] for ship-rs commands')
-            mp = _cargo_manifest(cfg)
-            return _cargo_version(mp), lambda v: toml_set(mp, _cargo_version_section(mp), {"version": v})
+            return _cargo_version_source(_cargo_manifest(cfg))
         if (v := nested_idx(data, "project", "version")) is not None:
             return v, lambda new: toml_set(cfg.pyproject, "project", {"version": new})
-        if cfg.init_file is not None: return _read_version(cfg.init_file), partial(set_version, cfg.init_file)
-        if (p := cfg.lib_path / INIT_PY).is_file(): return _read_version(p), partial(set_version, p)
+        p = cfg.init_file or cfg.lib_path / INIT_PY
+        if cfg.init_file or p.is_file(): return _read_version(p), partial(set_version, p)
     if (pj := cfg.root / "package.json").is_file():
         v = pj.read_json().get("version")
         if not v: raise ValueError(f"No version field found in {pj}")
         return v, partial(write_npm_version, pj)
-    if (mp := _cargo_manifest(cfg)).is_file(): return _cargo_version(mp), lambda v: toml_set(mp, _cargo_version_section(mp), {"version": v})
+    if (mp := _cargo_manifest(cfg)).is_file(): return _cargo_version_source(mp)
     raise CliError(f"No package manifest found at {cfg.root}; nothing to bump.")
 
 
@@ -448,10 +435,16 @@ def find_pkg_path(
 def gh_only(root: Path, data: dict, ship: dict = None) -> bool:
     "Return `True` when a project defines a static `[project].version` and has no Python package to build."
     ship = read_ship_cfg(root, data)[0] if ship is None else snake_keys(ship)
-    if nested_idx(data, "project", "version") is None or ship.get("lib_path"): return False
-    try: find_pkg_path(root, data, ship)
-    except FileNotFoundError: return True
-    return False
+    return nested_idx(data, "project", "version") is not None and _package_path(root, data, ship) is None
+
+
+def _package_path(root, data, ship):
+    try: return find_pkg_path(root, data, ship)
+    except FileNotFoundError:
+        if lib := ship.get("lib_path"): return (Path(root) / lib).resolve()
+        if nested_idx(data, "project", "version") is not None: return
+        if name := nested_idx(data, "project", "name"): return (root / norm_mod(name)).resolve()
+        raise
 
 
 def is_maturin_project(data: dict) -> bool:
@@ -492,10 +485,10 @@ def _proj_data(root: str | Path, data: dict, ship: dict) -> tuple[Path, dict, di
 
 
 def repo_slug(root: str | Path, data: dict = None) -> tuple[str | None, str | None]:
-    "Infer `(owner, repo)` from `[project.urls]` GitHub links, falling back to git `origin` remote."
+    "Infer `(owner, repo)` from the package manifest, falling back to git `origin` remote."
     root = Path(root).expanduser().resolve()
     if data is None and (root / PYPROJ).is_file(): data = (root / PYPROJ).read_toml()
-    return _repo_slug(root, _urls(data))
+    return _repo_slug(root, _urls(_manifest_project(root, data or {})))
 
 
 def _repo_slug(root, urls):
@@ -546,10 +539,10 @@ def docs_base_url(
     data: dict = None, # Optional parsed `pyproject.toml` mapping
     ship: dict = None, # Optional normalized fastship settings dict
 ) -> str: # Published docs base URL ending with `/`, or `""` when unknown
-    "Return the published docs base URL from `site-url`, `[project.urls].Documentation`, or inferred GitHub Pages URL."
+    "Return the published docs base URL from `site-url`, the package manifest, or inferred GitHub Pages URL."
     root, data, ship = _proj_data(root, data, ship)
     if site := ship.get("site_url"): return str(site).rstrip("/") + "/"
-    return _docs_url(root, _urls(data))
+    return _docs_url(root, _urls(_manifest_project(root, data)))
 
 
 def _docs_url(root, urls, slug=None):
@@ -647,9 +640,9 @@ def nbpath2html(p: str | Path) -> Path:
     return p.with_name(page_nm(p) + ".html")
 
 
-def nbpath2docurl(nb_path: str | Path) -> str:
+def nbpath2docurl(nb_path: str | Path, cfg: ShipConfig = None) -> str:
     "Hosted Markdown docs URL (`.md`) for notebook `nb_path`, or `''` if no `doc_host`."
-    cfg = get_config()
+    if cfg is None: cfg = get_config()
     if not cfg.doc_host or not cfg.ship_path: return ""
     try: rel = Path(nb_path).resolve().relative_to(cfg.ship_path.resolve())
     except ValueError: return ""
@@ -669,12 +662,17 @@ def _index_mdoc(idx) -> str:
     return "\n\n".join(filter(None, map(section, nb.cells)))
 
 
+def _doc_literal(text):
+    if '"""' in text or text.endswith(('"', '\\')): return repr(text)
+    prefix = 'r' if '\\' in text else ''
+    return f'{prefix}"""{text}"""'
+
 def _set_init_mdoc(txt: str, intro: str, desc: str) -> str | None:
     if not intro: return None
     m = parse_py(txt)
     rest = "".join(txt.splitlines(keepends=True)[m.doc_node.end_lineno:]) if m.doc_node else txt
     mdoc = "\n\n".join(filter(None, [desc, intro]))
-    res = f'"""{mdoc}"""\n'
+    res = _doc_literal(mdoc) + '\n'
     return res + "\n" + rest.lstrip("\n") if rest.strip() else res
 
 
@@ -693,6 +691,8 @@ def update_init_mdoc(path: str | Path = None, desc: str = None):
     assert s == f'"""Test pkg\n\n{intro}"""\n\n__version__ = "1.0"\n'
     assert _set_init_mdoc(s, "Updated.", "Test pkg") == '"""Test pkg\n\nUpdated."""\n\n__version__ = "1.0"\n'
     assert _set_init_mdoc('"""Hand written."""\n\n__version__ = "1.0"\n', "", "Test pkg") is None
+    for text in ('print("""hello""")', 'Use "done"', r'Print \n', 'Line break\\'):
+        assert parse_py(_set_init_mdoc("", text, "")).doc == text
     ```
     '''
     cfg = get_config(path)
@@ -708,6 +708,11 @@ def import_obj(s: str):
     "Import and return the object named by a `'module:attr'` or `'module.attr'` string."
     mod_nm, obj_nm = s.split(":", 1) if ":" in s else s.rsplit(".", 1)
     return getattr(importlib.import_module(mod_nm), obj_nm)
+
+
+def import_objs(names):
+    "Load each configured processor from a list of names or a space-separated string."
+    return [import_obj(name) for name in (names.split() if isinstance(names, str) else names)]
 
 
 def write_cells(cells, hdr: str, file, solo_nb: bool = False):

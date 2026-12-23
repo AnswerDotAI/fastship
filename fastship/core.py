@@ -135,7 +135,7 @@ def python_block(
     outs = []
     if run_code and (dirs['eval']!='false' if 'eval' in dirs else run_default):
         outs = run_code(c.source)
-        if dirs.get('error')!='true' and (err := first(o for o in outs if o.get('output_type')=='error')):
+        if dirs.get('error')!='' and (err := first(o for o in outs if o.get('output_type')=='error')):
             raise RuntimeError(f"{err.get('ename', 'Error')}: {err.get('evalue', '')}")
     if dirs.get('hide') not in (None, 'false'): return ''
     res = _code_md(c, dirs, outs)

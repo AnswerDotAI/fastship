@@ -1,5 +1,6 @@
 import tomllib, yaml
 import pytest
+from fastgit import Git
 from fastcore.nbio import mk_cell, new_nb, read_nb, write_nb
 from fastcore.xtras import frontmatter
 from fastship.config import parse_ship_cfg
@@ -37,6 +38,9 @@ def test_convert_quarto_nb_and_str_paths(tmp_path, capsys):
 def test_migrate_quarto_site(tmp_path):
     root = tmp_path/'docs'
     root.mkdir()
+    Git(root, raise_exc=True).init()
+    (root/'.gitignore').write_text('draft.qmd')
+    (root/'draft.qmd').write_text('# Draft')
     (root/'_quarto.yml').write_text('project:\n  output-dir: ../_site\nwebsite:\n  title: Demo\n', encoding='utf-8')
     (root/'guide.qmd').write_text("""---
 subtitle: A guide
@@ -80,6 +84,7 @@ def test_migrate_extra_moves_and_collisions(tmp_path):
     new.touch()
     (tmp_path/'guide.qmd').write_text('[Asset](old.bin)', encoding='utf-8')
     with pytest.raises(FileExistsError): migrate_quarto(tmp_path, extra_moves={old: new})
+    with pytest.raises(FileExistsError): migrate_quarto(tmp_path, extra_moves={old: tmp_path/'..'/tmp_path.name/'guide.md'})
     assert (tmp_path/'guide.qmd').read_text(encoding='utf-8') == '[Asset](old.bin)'
     new.unlink()
     moves = migrate_quarto(tmp_path, extra_moves={old: new})

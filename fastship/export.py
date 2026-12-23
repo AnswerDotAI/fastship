@@ -57,22 +57,6 @@ def _ensure_pkg_inits(py_file:Path, lib_path:Path) -> list[Path]:
 # %% #76717e36
 def _has_code_export(cells): return any(o.cell_type=='code' and 'exportd' not in o.directives_ for o in cells)
 
-def _nb_export(nbname, lib_path, procs, name=None, mod_maker=ModuleMaker, debug=False, solo_nb=False, owners=None):
-    exp = ExportModuleProc()
-    NBProcessor(nbname, [exp]+L(procs), debug=debug).process()
-    if not _has_code_export(exp.cells): return []
-    nm = ifnone(name, getattr(exp, 'default_exp', None))
-    if not nm:
-        warn(f"Notebook '{nbname}' uses `#| export` without `#| default_exp` cell.\nSee https://ship.fast.ai/getting_started.html for more information.")
-        return []
-    mm = mod_maker(dest=lib_path, name=nm, nb_path=nbname, solo_nb=solo_nb)
-    if owners is not None:
-        py = mm.fname.resolve()
-        if py in owners: raise ValueError(f"Multiple notebooks export to `{py}`: `{owners[py]}` and `{nbname}`. Each module must have one owning notebook.")
-        owners[py] = nbname
-    mm.make(exp.cells, exp.in_all, lib_path=lib_path)
-    return [mm.fname] + ([] if solo_nb else _ensure_pkg_inits(mm.fname, lib_path))
-
 def nb_export(
     nbname:str,        # Filename of notebook
     lib_path:str=None, # Path to destination library. Defaults to configured `lib_path`, else current directory.
@@ -84,20 +68,27 @@ def nb_export(
 ):
     "Create a module from a notebook"
     if lib_path is None: lib_path = _default_lib_path()
-    return _nb_export(nbname, lib_path, procs, name, mod_maker, debug, solo_nb)
+    exp = ExportModuleProc()
+    NBProcessor(nbname, [exp]+L(procs), debug=debug).process()
+    if not _has_code_export(exp.cells): return []
+    nm = ifnone(name, getattr(exp, 'default_exp', None))
+    if not nm:
+        warn(f"Notebook '{nbname}' uses `#| export` without `#| default_exp` cell.\nSee https://ship.fast.ai/getting_started.html for more information.")
+        return []
+    mm = mod_maker(dest=lib_path, name=nm, nb_path=nbname, solo_nb=solo_nb)
+    mm.make(exp.cells, exp.in_all, lib_path=lib_path)
+    return [mm.fname] + ([] if solo_nb else _ensure_pkg_inits(mm.fname, lib_path))
 
 # %% #f7ce4b21
 def nb_mdoc(nbname:str): # Filename of notebook
     "The module docstring `nb_export` would write for `nbname`, for previewing while authoring"
     exp = ExportModuleProc()
     NBProcessor(nbname, exp).process()
-    return PrettyString(_retr_mdoc(exp.cells, nbname))
+    return PrettyString(_retr_mdoc(exp.cells, nbpath2docurl(nbname)))
 
 # %% #a682eccc
 def _export_procs(procs:str='', cfg=None):
-    procs_cfg = procs.split() if procs else (cfg.get('export_procs', []) if cfg else [])
-    if isinstance(procs_cfg, str): procs_cfg = procs_cfg.split()
-    return [import_obj(p) for p in procs_cfg] if procs_cfg else None
+    return import_objs(procs or (cfg.get('export_procs', []) if cfg else [])) or None
 
 # %% #da49684d
 def _refresh_project(cfg, changed_nb):
@@ -106,9 +97,8 @@ def _refresh_project(cfg, changed_nb):
     if lib and lib.exists():
         if (lib/INIT_PY).is_file() and (p := update_init_mdoc(lib)): yield p
         if p := _refresh_modidx(cfg): yield p
-    for contrib, nb in ((False, cfg.readme_nb), (True, cfg.contributing_nb)):
-        if changed_nb and (not cfg.ship_path or (cfg.ship_path/nb).resolve() != changed_nb): continue
-        if p := _write_readme(cfg, cfg.root, contributing=contrib, force=False): yield p
+    for contrib in (False, True):
+        if p := _write_readme(cfg, cfg.root, contributing=contrib, force=False, changed=changed_nb): yield p
 
 
 # %% #c15f2b15
@@ -127,10 +117,16 @@ def ship_export(
     single = target if target and target.is_file() else None
     with working_directory(cfg.root):
         proc_objs,lib_path = _export_procs(procs, cfg),_default_lib_path(cfg)
-        if single: changed = nb_export(single, lib_path, proc_objs)
-        else:
-            src = cfg.ship_path if target in (None, cfg.root) else target
-            files = nbglob(path=src, as_path=True, **kwargs).sorted('name') if src and src.exists() else []
-            owners = {}
-            changed = [p for f in files for p in _nb_export(f, lib_path, proc_objs, owners=owners)]
+        src = cfg.ship_path if target in (None, cfg.root) else target
+        kwargs.setdefault('recursive', cfg.recursive)
+        if single: files = [single]
+        else: files = nbglob(path=src, as_path=True, **kwargs).sorted('name') if src and src.exists() else []
+        owners = {}
+        def make(**kwargs):
+            mm = ModuleMaker(cfg=cfg, **kwargs)
+            py = mm.fname.resolve()
+            if py in owners: raise ValueError(f"Multiple notebooks export to `{py}`: `{owners[py]}` and `{mm.nb_path}`. Each module must have one owning notebook.")
+            owners[py] = mm.nb_path
+            return mm
+        changed = [p for f in files for p in nb_export(f, lib_path, proc_objs, mod_maker=make)]
         return [*changed, *_refresh_project(cfg, single)]

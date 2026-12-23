@@ -135,32 +135,20 @@ def _publisher(cfg: ShipConfig) -> str:
     return "tag" if cfg.ship.get("release") == "tag" or kind != "python" else "local"
 
 
-def _load_release_target():
-    "Load project config once and resolve its publication path (`'local'` or `'tag'`) and version source."
-    cfg = get_config()
-    pub = _publisher(cfg)
-    return cfg, pub, version_source(cfg)
-
-
 def _refresh_artifacts(cfg) -> list[Path]:
     from .export import ship_export
     return ship_export(cfg.root) or []
 
 
-def _stage_artifacts(root: Path, paths: list[Path]):
-    root = root.resolve()
-    rels = list(dict.fromkeys(p.resolve().relative_to(root).as_posix() for p in paths if p and p.resolve().is_relative_to(root)))
-    if not rels: return None, []
-    g = Git(root, raise_exc=True)
+def _stage_artifacts(g: Git, paths: list[Path]):
+    root = g.d.resolve()
+    resolved = (f.resolve() for f in paths if f)
+    rels = list(dict.fromkeys(p.relative_to(root).as_posix() for p in resolved if p.is_relative_to(root)))
+    if not rels: return []
     ign = set(g.check_ignore("--", *rels, ok_exit=(0, 1)).splitlines())
     rels = [r for r in rels if r not in ign]
     if rels: g.add("-A", "--", *rels)
-    return g, rels
-
-
-def _commit_artifacts(root: Path, paths: list[Path], msg: str = "update generated files"):
-    g, rels = _stage_artifacts(root, paths)
-    if rels and g.diff("--cached", "--name-only", "--", *rels).strip(): g.commit("--only", "-m", msg, "--", *rels)
+    return rels
 
 
 def _build_dist(cfg, wheel_only: bool, quiet: bool = False):
@@ -193,10 +181,9 @@ def _commit_release(g: Git):
     g.push()
 
 
-def _bump_and_push(cfg: ShipConfig, version_src):
+def _bump_and_push(g: Git, cfg: ShipConfig, version_src):
     "Bump `cfg`'s version, then commit and push it with a message that skips GitHub Actions `push` workflows."
     bump_cfg(cfg, version_src=version_src)
-    g = Git(cfg.root, raise_exc=True)
     g.commit("-am", "bump [skip ci]")
     g.push()
 
@@ -204,17 +191,19 @@ def _bump_and_push(cfg: ShipConfig, version_src):
 def _tag_release(cfg: ShipConfig, version_src) -> str:
     "Push an annotated `v<version>` tag for CI publication, bump to the next dev version, and return without waiting for CI."
     version, _ = version_src
-    version_copies(version, cfg.version_files)
     g = Git(cfg.root, raise_exc=True)
     if g.status(porcelain=True, untracked_files="no").strip(): raise CliError("Uncommitted changes: commit or stash before releasing")
-    if cfg.pyproject is not None and (changed := _refresh_artifacts(cfg)): _commit_artifacts(cfg.root, changed)
+    if cfg.pyproject is not None:
+        rels = _stage_artifacts(g, _refresh_artifacts(cfg))
+        if rels and g.diff("--cached", "--name-only", "--", *rels).strip():
+            g.commit("--only", "-m", "update generated files", "--", *rels)
     tag = f"v{version}"
     if re.search(r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]|skip-checks:\s*true", g.log("-1", "--format=%B"), re.I):
         g.commit("--allow-empty", "-m", f"release {tag}")
     g.tag("-a", tag, "-m", tag)
     g.push("origin", cfg.branch)
     g.push("origin", tag)
-    _bump_and_push(cfg, version_src)
+    _bump_and_push(g, cfg, version_src)
     print(f"Release started: {tag}")
     return version
 
@@ -241,6 +230,7 @@ class Release:
         self.changefile = self.cfg.changelog_file
         self.groups = DEFAULT_LABEL_GROUPS
         self.git = Git(self.cfg.root, raise_exc=True)
+        self.version = self.cfg.version
         self.gh = _gh_api(token, self.cfg.root, owner, repo)
 
     async def _issues(self, label: str):
@@ -263,15 +253,15 @@ class Release:
         if lr:
             self.git.fetch("--tags", "--quiet")
             _check_changelog_base(self.git, lr.tag_name)
-            if Version(self.cfg.version) <= Version(lr.tag_name):
-                print(f"Error: Version bump required: expected: >{lr.tag_name}, got: {self.cfg.version}.")
+            if Version(self.version) <= Version(lr.tag_name):
+                print(f"Error: Version bump required: expected: >{lr.tag_name}, got: {self.version}.")
                 raise SystemExit(1)
-        res = f"\n## {self.cfg.version}\n\n"
+        res = f"\n## {self.version}\n\n"
         issues = await self._issue_groups()
         res += "\n\n".join(filter(None, (_issues_txt(*o) for o in zip(issues, self.groups.values()))))
         if debug: return res
         original = self.changefile.read_text(encoding="utf-8") if self.changefile.exists() else CHANGELOG_TMPL
-        self.changefile.write_text(update_changelog(original, self.cfg.version, res), encoding="utf-8")
+        self.changefile.write_text(update_changelog(original, self.version, res), encoding="utf-8")
         self.git.add(str(self.changefile))
 
     def latest_notes(self) -> str:
@@ -285,7 +275,7 @@ class Release:
         notes = dict(generate_release_notes=True) if self.cfg.gh_only else dict(body=self.latest_notes())
         default = await self.gh.default_branch()
         latest = "true" if _require_release_branch(self.git.current_branch) == default else "false"
-        await self.gh.create_release(self.cfg.version, branch=_release_head(self.git), make_latest=latest, **notes)
+        await self.gh.create_release(self.version, branch=_release_head(self.git), make_latest=latest, **notes)
         return self
 
 
@@ -301,22 +291,26 @@ async def ship_release(
 ):
     """Run the release workflow for the current project, then bump and push the version.
 
+    Each file in `version-files` must contain the current version exactly once before release.
+
     - Local Python packages (including notebook-authored packages): updates `CHANGELOG.md`, refreshes tracked exports, builds with `uv build --clear`, commits and pushes, creates the GitHub release, publishes via `uv publish`, and commits a `[skip ci]` version bump.
     - Package-less projects (`gh_only`): creates a GitHub release with auto-generated notes and bumps the static version.
-    - Tag-published projects (Rust/maturin, Zig, npm, pure-Rust crates, or `release = "tag"`): verifies a clean git tree and `version-files`, refreshes tracked exports when applicable, pushes an annotated `v<version>` tag for CI, and commits a `[skip ci]` version bump.
+    - Tag-published projects (Rust/maturin, Zig, npm, pure-Rust crates, or `release = "tag"`): verifies a clean git tree, refreshes tracked exports when applicable, pushes an annotated `v<version>` tag for CI, and commits a `[skip ci]` version bump.
     """
-    cfg, pub, version_src = _load_release_target()
+    cfg = get_config()
+    pub, version_src = _publisher(cfg), version_source(cfg)
+    version = version_src[0]
+    version_copies(version, cfg.version_files)
     if pub == "tag": return _tag_release(cfg, version_src)
     rel = Release(repo=repo, token=token, cfg=cfg)
     await _prepare_release(rel, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
-    _stage_artifacts(cfg.root, _refresh_artifacts(cfg))
+    _stage_artifacts(rel.git, _refresh_artifacts(cfg))
     if not cfg.gh_only: _build_dist(cfg, wheel_only=wheel_only)
     _commit_release(rel.git)
-    version = version_src[0]
     await rel.release()
     print(f"GitHub release created: {version}")
     if not cfg.gh_only: _upload_dist(cfg.root, verbose=verbose)
-    _bump_and_push(cfg, version_src)
+    _bump_and_push(rel.git, cfg, version_src)
     print(f"Released {version}")
 
 
@@ -357,7 +351,7 @@ async def ship_release_gh(
     rel = Release(repo=repo, token=token)
     await _prepare_release(rel, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
     _commit_release(rel.git)
-    print(f"GitHub release created: {(await rel.release()).cfg.version}")
+    print(f"GitHub release created: {(await rel.release()).version}")
 
 
 @call_parse
@@ -383,19 +377,15 @@ async def ship_pr(
     if not g.exists: raise CliError("Not a git repository")
 
     default = default_branch(path=g.d)
-
-    current = g.branch(show_current=True).strip()
+    current = g.current_branch
     if current != default: raise CliError(f"Must be on {default} branch (currently on {current})")
 
     g.fetch("origin")
-    try: behind = bool(g.log(f"HEAD..origin/{default}", oneline=True).strip())
-    except Exception: behind = False
+    ahead, behind = map(int, g.rev_list("--count", "--left-right", f"HEAD...origin/{default}").stdout.split())
     if behind: raise CliError(f"Local {default} is behind origin. Run: git pull")
 
-    try: has_commits = bool(g.log(f"origin/{default}..HEAD", oneline=True).strip())
-    except Exception: has_commits = False
-    has_changes = bool(g.status(porcelain=True, untracked_files="no"))
-    if not has_commits and not has_changes: raise CliError("Nothing to PR: no unpushed commits and no uncommitted changes")
+    has_changes = bool(g.status(porcelain=True, untracked_files="no").stdout)
+    if not ahead and not has_changes: raise CliError("Nothing to PR: no unpushed commits and no uncommitted changes")
 
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", title.lower()).strip("-")[:50]
     if len(slug) == 50: slug = slug.rsplit("-", 1)[0]

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastcore.nbio import dict2nb, mk_cell, nb2dict, nb2str, new_nb, read_nb, validate_nb, write_nb
 from fastcore.utils import working_directory
-from fastship.clean import _clean_cell_output_id, _to_meta, clean_jupyter, clean_nb, process_write, ship_clean
+from fastship.clean import _clean_cell_output_id, clean_jupyter, clean_nb, process_write, ship_clean
 
 TESTS_DIR = Path(__file__).parent
 
@@ -78,10 +78,10 @@ def test_process_write_streams_and_files(tmp_path, capsys):
 
 def test_to_meta_ship_clean_and_clean_jupyter(tmp_path):
     c = mk_cell('#| hide\n#| eval: false\n#| export: utils\n1+1')
-    _to_meta(c, ['hide', 'eval'])
+    c.directives_to_meta(['hide', 'eval'])
     assert c.metadata['nbdev'] == dict(hide='true', eval='false') and c.source == '#| export: utils\n1+1'
     c2 = mk_cell('#| export\n\n1+1')
-    _to_meta(c2, ['export'])
+    c2.directives_to_meta(['export'])
     assert (c2.source, c2.metadata['nbdev']) == ('1+1', dict(export='true'))
 
     proj, other = tmp_path/'proj', tmp_path/'other'

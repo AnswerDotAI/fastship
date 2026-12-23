@@ -233,9 +233,7 @@ def __call__(self:exec_show_docs, cell):
 class FilterDefaults:
     "Override `FilterDefaults` to change which notebook processors are used"
     def xtra_procs(self):
-        imps = get_config().get('doc_procs', [])
-        if isinstance(imps, str): imps = imps.split()
-        return [import_obj(o) for o in imps]
+        return import_objs(get_config().doc_procs)
 
     def base_procs(self):
         return [FrontmatterProc, populate_language, add_show_docs, insert_warning, strip_ansi, rm_header_dash,
