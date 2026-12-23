@@ -211,27 +211,28 @@ def on_sys_path(
                 sys.modules.pop(k, None)
 
 # %% #894fa8a2
-def _exec_enabled(meta, execute=True):
-    ex = meta.get('execute')
-    if not execute or ex is False: return False
-    return not (isinstance(ex, dict) and (ex.get('enabled') is False or ex.get('eval') is False))
+def _exec_enabled(ex):
+    if isinstance(ex, dict): return ex.get('enabled') is not False and ex.get('eval') is not False
+    return ex is not False
 
-def _qmd_meta(meta):
-    ex = meta.get('execute') if isinstance(meta.get('execute'), dict) else {}
-    ex_meta = {k: str(v).lower() if isinstance(v, bool) else str(v) for k in ('echo', 'output', 'include', 'error') if (v := ex.get(k)) is not None}
-    return {'nbdev': ex_meta} if ex_meta else {}
+def _qmd_meta(ex, execute=True):
+    dirs = {}
+    if isinstance(ex, dict):
+        dirs = {k:str(v).lower() if isinstance(v, bool) else str(v) for k in ('echo','output','include','error') if (v := ex.get(k)) is not None}
+    if not execute or not _exec_enabled(ex): dirs['eval'] = 'false'
+    return {'nbdev': dirs} if dirs else {}
 
 # %% #eebbff9b
 def _exec_qmd(src:str, execute:bool, path):
     fm_d, body = frontmatter(src)
     fm, meta = src[:len(src)-len(body)], snake_keys(fm_d)
-    run_default, m_meta, sh = _exec_enabled(meta, execute), _qmd_meta(meta), None
+    m_meta, sh = _qmd_meta(meta.get('execute'), execute), None
     def _run_code(code):
         nonlocal sh
         if sh is None: sh = CaptureShell()
         return sh.run(code)
     with on_sys_path(path):
-        try: return fm + rewrite(body, dict(code_block=partial(python_block, run_code=_run_code, meta=m_meta, run_default=run_default)))
+        try: return fm + rewrite(body, dict(code_block=partial(python_block, run_code=_run_code, meta=m_meta)))
         finally:
             if sh is not None: sh.close()
 

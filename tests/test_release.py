@@ -44,7 +44,7 @@ def test_stage_artifacts_skips_gitignored(tmp_path):
     kept, ign = pkg/"kept.py", pkg/"ignored.py"
     kept.write_text("x = 1\n")
     ign.write_text("y = 2\n")
-    _, rels = relmod._stage_artifacts(tmp_path, [kept, ign])
+    rels = relmod._stage_artifacts(g, [kept, ign])
     assert rels == ["pkg/kept.py"]
     assert g.diff("--cached", "--name-only").splitlines() == ["pkg/kept.py"]
-    assert relmod._stage_artifacts(tmp_path, [ign])[1] == []
+    assert relmod._stage_artifacts(g, [ign]) == []

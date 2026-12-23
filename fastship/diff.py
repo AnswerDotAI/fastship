@@ -17,7 +17,6 @@ from subprocess import CalledProcessError
 from typing import Annotated
 from fastgit import Git
 from fastcore.nbio import *
-from fastcore.nbio import _directive
 from .doclinks import nbglob
 from .diff_core import *
 from fastcore.diff import source_diff
@@ -39,20 +38,14 @@ def read_nb_from_git(
     return dict2nb(json.loads(raw))
 
 # %% #3ac25702
-def _src(c):
-    "Source of cell `c` without its leading directive lines"
-    dirs,code = c._partition()
-    return ''.join([l for l in dirs if not _directive(l, c.lang_)] + code)
+def _src(c): return c.source_without_directives() if c is not None else ''
 
 def _srcdict(nb, f=noop):
     "Dict of cell id->`f(cell)`, with positional fallback ids for pre-4.5 notebooks"
     return {c.get('id', f'c{c.idx_}'): f(c) for c in nb.cells}
 
 # %% #17749428
-def _dtag(c):
-    "Cell `c`'s merged directives as a ` [k k=v]` header tag, in `dir_tag`'s form; `''` if none"
-    tag = ' '.join(k if not v else f'{k}={v}' for k,v in c.directives.items())
-    return f' [{tag}]' if tag else ''
+def _dtag(c): return ' '+tag if (tag := dir_tag(c)) else ''
 
 
 # %% #27ff9a7b
@@ -123,7 +116,7 @@ def _changed_cell(cid, old, new, line, diff, show_out):
     kind = 'added' if old is None else 'deleted' if new is None else 'modified'
     if old is not None and new is not None and old.cell_type!=new.cell_type: kind = f'{old.cell_type} -> {new.cell_type}'
     lines = [line(f'## {kind} {cid}{_dtag(new if new is not None else old)}:')]
-    if src := diff(_src(old) if old is not None else '', _src(new) if new is not None else ''): lines.append(src)
+    if src := diff(_src(old), _src(new)): lines.append(src)
     if show_out and new is not None:
         output = truncate(render_text(new.get('outputs', [])), OUT_MAXLEN)
         lines.extend(line('| '+s) for s in output.splitlines())

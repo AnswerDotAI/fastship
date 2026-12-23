@@ -77,11 +77,15 @@ class Processor:
     def __call__(self, cell): return self.cell(cell)
 
 # %% #99da7382
+def _run_filter(default_eval, skip_flags, force_flags):
+    skip,force = (set(L(s.split() if isinstance(s, str) else s)) for s in (skip_flags, force_flags))
+    flags = skip - force
+    def eligible(cell, dirs): return flags.isdisjoint(dirs) and does_cell_eval(cell, default_eval, dirs)
+    return eligible
+
 def nb_run_filter(nb, skip_flags=None, force_flags=None):
     "Which processed cells to run in a full notebook execution, or None when the entire notebook is skipped."
     fm = nb_frontmatter(nb)
     if nb_lang(nb) != 'python' or str2bool(fm.get('skip_exec', False)): return
-    sflags,fflags = (set(L(s.split() if isinstance(s, str) else s)) for s in (skip_flags, force_flags))
-    flags,dflt = sflags - fflags,fm_default_eval(fm)
-    def eligible(c): return c.cell_type == 'code' and not (flags & c.directives_.keys()) and does_cell_eval(c, dflt, c.directives_)
-    return eligible
+    eligible = _run_filter(fm_default_eval(fm), skip_flags, force_flags)
+    return lambda c: c.cell_type == 'code' and eligible(c, c.directives_)

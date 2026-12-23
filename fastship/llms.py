@@ -20,10 +20,9 @@ from fastcore.script import call_parse
 from pyskills.core import _first_para, _mod_docstr, norm_docs, render_docs
 
 from .config import _index_mdoc, _parse_order, docs_base_url, get_config, page_nm, read_ship_cfg, ship_src_dir
-from .doclinks import write_pkg_docs
 from .pydocs import _py_frontmatter
 
-__all__ = ['doc_meta', 'docs_tree', 'parse_skill', 'pkg_llms', 'project_llms', 'sync_pkg_docs', 'llms_cli']
+__all__ = ['doc_meta', 'docs_tree', 'parse_skill', 'pkg_llms', 'project_llms', 'llms_cli']
 
 """## Resolving project doc trees
 
@@ -82,44 +81,35 @@ def _nav_excluded(item: dict, excl: set[str]) -> bool:
     return False
 
 
-def _href_entry(text: str, href: str, desc: str, url2mod: dict, url_fn):
-    if href.startswith(('http://', 'https://')): return (text, href, desc)
-    url = url_fn(href)
-    return url2mod[url] if url in url2mod else (text, url, desc)
-
-
-# chkstyle: ignore
 def _nav_to_tree(items: list[dict], url2mod: dict, excl: set[str], url_fn) -> tuple[list, dict]:
+    def entry(text, href, desc):
+        if not href or href.lstrip('/') == 'index.html': return
+        if href.startswith(('http://', 'https://')): return text, href, desc
+        url = url_fn(href)
+        return url2mod.get(url, (text, url, desc))
+
     top, subs = [], {}
     for it in items:
         if _nav_excluded(it, excl): continue
+        text, desc = str(it.get('text') or ''), str(it.get('desc') or '')
         children = it.get('children')
-        href = it.get('href')
-        text = str(it.get('text') or '')
-        desc = str(it.get('desc') or '')
-        if children:
-            si, ss = _nav_to_tree(children, url2mod, excl, url_fn)
-            if href and href.lstrip('/') != 'index.html':
-                entry = _href_entry(text, href, '', url2mod, url_fn)
-                if entry not in si: si = [entry, *si]
-            if desc or ss:
-                if d := ({'desc': desc} if desc else {}) | ({'items': si} if si else {}) | ss: subs[text] = d
-            elif si: subs[text] = si
-        elif href and href.lstrip('/') != 'index.html': top.append(_href_entry(text, href, desc, url2mod, url_fn))
+        link = entry(text, it.get('href'), '' if children else desc)
+        if not children:
+            if link is not None: top.append(link)
+            continue
+        pages, nested = _nav_to_tree(children, url2mod, excl, url_fn)
+        if link is not None and link not in pages: pages.insert(0, link)
+        if desc or nested:
+            section = {'desc': desc} if desc else {}
+            if pages: section['items'] = pages
+            subs[text] = section | nested
+        elif pages: subs[text] = pages
     return top, subs
 
 
-def _merge_extra(tree: dict, extra: dict | None) -> dict:
-    if not extra: return tree
-    for sec, vals in extra.items():
-        add = [tuple(x) if isinstance(x, list) else x for x in L(vals)]
-        if sec not in tree: tree[sec] = add
-        elif isinstance(tree[sec], list): tree[sec] = [*tree[sec], *[x for x in add if x not in tree[sec]]]
-        elif isinstance(tree[sec], dict):
-            its = tree[sec].get('items', [])
-            tree[sec]['items'] = [*its, *[x for x in add if x not in its]]
-    return tree
-
+def _section_items(tree, name):
+    section = tree.setdefault(name, [])
+    return section.setdefault('items', []) if isinstance(section, dict) else section
 
 
 def _has_mod(v, mod: str) -> bool:
@@ -133,8 +123,23 @@ def _add_guidance(tree: dict, pkg_dir: Path | None, excl: set[str]) -> dict:
     gmod = f'{pkg_dir.name}.guidance'
     if gmod.lower() in excl or 'guidance' in excl or _has_mod(tree, gmod): return tree
     if 'Docs' not in tree: return {'Docs': [gmod], **tree}
-    d = tree['Docs']
-    return {**tree, 'Docs': {**d, 'items': [gmod, *d.get('items', [])]} if isinstance(d, dict) else [gmod, *d]}
+    _section_items(tree, 'Docs').insert(0, gmod)
+    return tree
+
+
+def _exclusions(names): return {str(x).strip('/').lower() for x in L(names)}
+
+
+def _catalog(pages, mod_urls, ship, excl, url_fn=_href_md):
+    from .site import Site
+    nav = Site(pages, **ship).sidebar_items
+    top, subs = _nav_to_tree(nav, {u:m for m,u in (mod_urls or {}).items()}, excl, url_fn)
+    tree = ({'Docs': top} if top else {}) | subs
+    for sec, vals in (ship.get('llms_extra') or {}).items():
+        items = _section_items(tree, sec)
+        add = [tuple(x) if isinstance(x, list) else x for x in L(vals)]
+        items.extend([x for x in add if x not in items])
+    return tree
 
 
 def docs_tree(
@@ -147,33 +152,25 @@ def docs_tree(
     sidebar_links: list = None, # Optional explicit reading order overriding site config
     llms_exclude: list | set = None, # Optional section/path names excluded from `llms.txt`
     llms_extra: dict = None, # Optional `{section: [mod | [title, href[, desc]], ...]}` entries appended to `llms.txt`
-    settings: dict = None, # Optional site settings dict passed to `resolve_nav`
+    settings: dict = None, # Optional site settings dict for the sidebar
 ) -> dict:
     "Resolve project docs into `{section: items | {desc?, items?, Sub: ...}}` from the single site reading order."
-    root = Path(root).expanduser().resolve()
-    ship = settings if settings is not None else read_ship_cfg(root)[0]
-    if sidebar_links is None: sidebar_links = ship.get('sidebar_links')
-    if llms_exclude is None: llms_exclude = ship.get('llms_exclude')
-    if llms_extra is None: llms_extra = ship.get('llms_extra')
-    excl = {str(x).strip('/').lower() for x in L(llms_exclude)}
-    if pages is None:
-        from .site import SiteSource, discover_project_pages
-        src = SiteSource(root)
-        ddir = Path(docs_dir).expanduser().resolve() if docs_dir else ship_src_dir(root, ship)
+    from .site import SiteSource, discover_project_pages
+    src = SiteSource(root) if pages is None else None
+    ship = settings
+    if ship is None: ship = src.ship if src and src.work_dir == src.root else read_ship_cfg(root)[0]
+    if src:
+        ddir = Path(docs_dir).expanduser().resolve() if docs_dir else ship_src_dir(src.root, ship)
         if src.proj:
-            pages, d_urls = discover_project_pages(src.proj, docs_dir=ddir or src.docs, pkg_path=src.pkg, excl=ship.get('exclude'), data=src.data, settings=ship)
-            if mod_urls is None: mod_urls = d_urls
-        elif ddir and ddir.is_dir():
+            pages, urls = discover_project_pages(src.proj, ddir, src.pkg, ship.get('exclude'), src.data, ship)
+            mod_urls = ifnone(mod_urls, urls)
+        else:
             from .pages import discover_pages
             pages = discover_pages(ddir, exclude=ship.get('exclude'))
-        else: pages = L()
-    if pages or sidebar_links:
-        from .site import resolve_nav
-        nav = resolve_nav(pages, sidebar_links=sidebar_links, settings=ship)
-        top, subs = _nav_to_tree(nav, {u: m for m, u in (mod_urls or {}).items()}, excl, url_fn or _href_md)
-        tree = ({'Docs': top} if top else {}) | subs
-    else: tree = {}
-    return _merge_extra(tree, llms_extra)
+    if sidebar_links is not None: ship = ship | {'sidebar_links': sidebar_links}
+    if llms_extra is not None: ship = ship | {'llms_extra': llms_extra}
+    excl = _exclusions(ifnone(llms_exclude, ship.get('llms_exclude')))
+    return _catalog(pages, mod_urls, ship, excl, url_fn or _href_md)
 
 
 """## Building `llms.txt`
@@ -239,6 +236,12 @@ def pkg_llms(
 
 
 
+def _project_dirs(cfg, ship_path, pkg_path=None):
+    docs = Path(ship_path).expanduser().resolve() if ship_path else cfg.ship_path
+    if pkg_path is not None: pkg_path = Path(pkg_path).expanduser().resolve()
+    elif cfg.pkg_path and cfg.pkg_path.is_dir(): pkg_path = cfg.pkg_path
+    return docs, pkg_path
+
 def project_llms(
     root: str | Path = None, # Project root directory (defaults to current project)
     data: dict = None, # Optional parsed `pyproject.toml` mapping
@@ -252,51 +255,31 @@ def project_llms(
 ) -> tuple[dict[str, str], dict | None]: # `({filename: content}, docs_for_modidx)`
     "Build the project's `llms.txt` and `llms-*.txt` files in memory from the single page list."
     cfg = get_config(root)
-    r, data, ship = cfg.root, (cfg.data if data is None else data), (cfg.ship if ship is None else ship)
-    pkg_path = (cfg.pkg_path if cfg.pkg_path and cfg.pkg_path.is_dir() else None) if pkg_path is None else Path(pkg_path).expanduser().resolve()
-    ddir = Path(ship_path).expanduser().resolve() if ship_path else cfg.ship_path
+    data, ship = ifnone(data, cfg.data), ifnone(ship, cfg.ship)
+    ddir, pkg_path = _project_dirs(cfg, ship_path, pkg_path)
     if pages is None or mod_urls is None:
         from .site import discover_project_pages
-        d_pages, d_urls = discover_project_pages(r, docs_dir=ddir, pkg_path=pkg_path, excl=set(L(ship.get('exclude'))), data=data, settings=ship)
-        if pages is None: pages = d_pages
-        if mod_urls is None: mod_urls = d_urls
-    url = docs_base_url(r, data, ship) if base_url is None else base_url
-    return _page_llms(r, ddir, pkg_path, ship, pages, mod_urls, url, cfg.description)
+        found, urls = discover_project_pages(cfg.root, ddir, pkg_path, set(L(ship.get('exclude'))), data, ship)
+        pages, mod_urls = ifnone(pages, found), ifnone(mod_urls, urls)
+    url = docs_base_url(cfg.root, data, ship) if base_url is None else base_url
+    return _page_llms(cfg.root, ddir, pkg_path, ship, pages, mod_urls, url, cfg.description)
 
 
-def page_catalog(r, ddir, pkg_path, ship, pages, mod_urls):
-    "Resolve the installed documentation catalog from the same pages as the site."
-    excl = {str(x).strip('/').lower() for x in L(ship.get('llms_exclude'))}
-    tree = docs_tree(r, ddir, mod_urls=mod_urls, pages=pages, settings=ship) if pages or mod_urls else {}
-    return _add_guidance(tree, pkg_path, excl)
+def page_catalog(pkg_path, ship, pages, mod_urls):
+    "An explicit sidebar or visibility filter can leave an empty catalog. Otherwise fall back to module discovery when no entries remain."
+    excl = _exclusions(ship.get('llms_exclude'))
+    tree = _add_guidance(_catalog(pages, mod_urls, ship, excl), pkg_path, excl)
+    if tree or excl or ship.get('sidebar_links') is not None or ship.get('draft_mode'): return tree
 
 
 def _page_llms(r, ddir, pkg_path, ship, pages, mod_urls, url, description):
     target = pkg_path or r
-    tree = page_catalog(r, ddir, pkg_path, ship, pages, mod_urls)
-    kw = dict(base_url=url, mod_urls=mod_urls, docs=tree or None)
+    tree = page_catalog(pkg_path, ship, pages, mod_urls)
+    kw = dict(base_url=url, mod_urls=mod_urls, docs=tree)
     if not (target/'skill.py').is_file() and ddir and ddir.is_dir():
         if intro := _index_mdoc(ddir / ship.get('readme_nb', 'index.ipynb')): kw |= dict(summary=description, body=intro)
     txt, comps = pkg_llms(target, **kw)
     return ({'llms.txt': txt} if txt else {}) | comps, tree
-
-
-def sync_pkg_docs(
-    root: str | Path = None, # Project root directory (defaults to current project)
-    data: dict = None, # Optional parsed `pyproject.toml` mapping
-    ship_path: str | Path = None, # Optional content directory override (defaults to `cfg.ship_path`)
-) -> Path | None: # Path to `pkg/_modidx.py` when updated, else `None`
-    "Persist the project's resolved `docs` catalog into `pkg/_modidx.py` for installed `doc()`."
-    cfg = get_config(root)
-    pkg_path = cfg.pkg_path if cfg.pkg_path and cfg.pkg_path.is_dir() else None
-    if not pkg_path: return None
-    eps = nested_idx(data or cfg.data, 'project', 'entry-points') or {}
-    if not (pkg_path/'_modidx.py').is_file() and 'fastship' not in eps: return None
-    from .site import discover_project_pages
-    ddir = Path(ship_path).expanduser().resolve() if ship_path else cfg.ship_path
-    pages, urls = discover_project_pages(cfg.root, ddir, pkg_path, cfg.get('exclude'), data or cfg.data, cfg.ship)
-    tree = page_catalog(cfg.root, ddir, pkg_path, cfg.ship, pages, urls)
-    return write_pkg_docs(pkg_path, tree or None)
 
 
 @call_parse(pos=['path'])

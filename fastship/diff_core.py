@@ -28,45 +28,38 @@ def render_line(
     return f'{c}{line}\x1b[0m' if c else line
 
 
-def _slice_spans(spans, start, end):
-    res,pos = [],0
-    for k,t in spans:
-        a,b = max(0,start-pos), min(len(t),end-pos)
-        if a<b: res.append((k,t[a:b]))
-        pos += len(t)
-        if pos>=end: break
-    return res
-
-
-def _span_width(spans, color): return sum(len(t)+(4 if k!=' ' and not color else 0) for k,t in spans)
-
-
-# chkstyle: ignore
 def _render_spans(spans, maxlen, color):
     if spans[-1][1]=='\n': spans = spans[:-1]  # The missing-newline notice follows the diff.
+    def wrappers(k): return 0 if color or k==' ' else sum(map(len, _wmarks[k]))
+    def width(group): return sum(len(t) + wrappers(k) for k,t in group)
     total = sum(len(t) for _,t in spans)
-    start,end = 0,total
-    if maxlen and _span_width(spans, color)+1>maxlen:
-        first = int(spans[0][0]==' ')
-        prefix = len(spans[0][1]) if first else 0
-        last = first
-        while last<len(spans) and spans[last][0]!=' ': last += 1
-        room = maxlen-1-_span_width(spans[first:last], color)-2*len(f'…[{total}]')
-        start = max(0,prefix-min(20,maxlen//4,max(0,room)))
-        end = min(total,start+maxlen-1)
-        while True:
-            shown = _slice_spans(spans, start, end)
-            head,tail = (f'…[{start}]' if start else ''), (f'…[{total-end}]' if end<total else '')
-            excess = 1+len(head)+_span_width(shown, color)+len(tail)-maxlen
-            if excess<=0: break
-            if end==start: return truncate('!'+head+tail, maxlen)
-            end = max(start,end-excess)
-    else: shown,head,tail = spans,'',''
-    def fmt(k,t):
-        if k==' ': return t
-        if color: return f'{_wcolors[k]}{t}\x1b[0m'
-        return _wmarks[k][0]+t+_wmarks[k][1]
-    return '!'+head+''.join(fmt(k,t) for k,t in shown)+tail
+    full = width(spans)
+    head,start,room = '!',0,full
+    if maxlen and full+1 > maxlen:
+        # Reserve space for both omission counts and the first change before including any context.
+        mark = len(f'…[{total}]')
+        if spans[0][0]==' ':
+            change = width(itertools.takewhile(lambda o: o[0]!=' ', spans[1:]))
+            keep = min(20, maxlen//4, max(0, maxlen-1-2*mark-change))
+            start = max(0, len(spans[0][1])-keep)
+            if start: head += f'…[{start}]'
+        room = maxlen-len(head)
+        if full-start > room: room -= mark
+        if room<=0: return truncate(f'{head}…[{total-start}]', maxlen)
+    parts,end = [head],start
+    for k,t in spans:
+        t,start = t[start:],0
+        if not t: continue
+        room -= wrappers(k)
+        if room<=0: break
+        t = t[:room]
+        room -= len(t)
+        end += len(t)
+        if k==' ': parts.append(t)
+        elif color: parts.append(f'{_wcolors[k]}{t}\x1b[0m')
+        else: parts.append(_wmarks[k][0]+t+_wmarks[k][1])
+    if end<total: parts.append(f'…[{total-end}]')
+    return ''.join(parts)
 
 
 def render_source_diff(

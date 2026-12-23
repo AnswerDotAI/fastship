@@ -12,7 +12,7 @@ from pathlib import Path
 from warnings import warn
 
 from fastcore.basics import nested_idx
-from fastcore.nbio import dict2nb, join_out, nb2dict, nb2str, repair_nb, write_nb, _directive, _unparse_dir
+from fastcore.nbio import dict2nb, join_out, nb2dict, nb2str, repair_nb, write_nb
 from fastcore.script import CliError, bool_arg, call_parse
 from fastcore.xtras import globtastic, rtoken_hex
 
@@ -125,26 +125,12 @@ def process_write(
 Set `to_meta = ["export"]` in `ship.toml` or under `[tool.fastship]` in `pyproject.toml` to move listed directives from `#|` comments to cell metadata on every clean.
 """
 
-def _to_meta(cell, names):
-    "Move comment directives in `names` to the cell's `nbdev` metadata key."
-    dirs,code = cell._partition()
-    move,keep = {},[]
-    for line in dirs:
-        d = _directive(line, cell.lang_)
-        if d and d[0] in names: move[d[0]] = d[1]
-        else: keep.append(line)
-    if not move: return
-    cell.setdefault('metadata', {}).setdefault('nbdev', {}).update({k:_unparse_dir(v) for k,v in move.items()})
-    while keep and not keep[0].strip(): keep.pop(0)
-    cell.set_source(''.join(keep + code))
-
-def _ship_clean(nb, path=None, clear_all=None, repair=True, to_meta=None):
-    cfg = get_config(path)
+def _ship_clean(nb, cfg, clear_all=None, repair=True, to_meta=None):
     names = cfg.get("to_meta") if to_meta is None else to_meta
     names = names.split() if isinstance(names, str) else list(names or ())
     if names:
         nbo = dict2nb(nb)
-        for c in nbo.cells: _to_meta(c, names)
+        for c in nbo.cells: c.directives_to_meta(names)
         nb['cells'] = nb2dict(nbo)['cells']
     clean_nb(nb, clear_all or cfg.clear_all, cfg.get("allowed_metadata_keys") or [],
         cfg.get("allowed_cell_metadata_keys") or [], cfg.clean_ids, repair=repair)
@@ -175,7 +161,7 @@ def ship_clean(
     if static_version:
         if stdin or disp: raise CliError('--static-version cannot be combined with --stdin or --disp')
         return _static_version(get_config(fname))
-    _clean = partial(_ship_clean, clear_all=clear_all, repair=repair, to_meta=to_meta)
+    def _clean(nb, path=None): _ship_clean(nb, get_config(path), clear_all, repair, to_meta)
     if stdin: return process_write('Failed to clean notebook', _clean, f_in=sys.stdin, f_out=sys.stdout)
     if fname is None: fname = get_config().ship_path
     if not fname: return
@@ -194,4 +180,4 @@ def clean_jupyter(
     Implements a `pre_save_hook` for Jupyter's [file save hook API](https://jupyter-server.readthedocs.io/en/latest/developers/savehooks.html). See [Git-friendly Jupyter](/tutorials/git_friendly_jupyter.md#opt-in-jupyter-pre-save-cleaning) for opt-in setup.
     """
     if not (model['type']=='notebook' and model['content']['nbformat']==4): return
-    if get_config(path).jupyter_hooks: _ship_clean(model['content'], path=path)
+    if (cfg := get_config(path)).jupyter_hooks: _ship_clean(model['content'], cfg)

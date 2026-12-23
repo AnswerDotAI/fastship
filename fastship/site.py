@@ -194,11 +194,17 @@ def dest_href(
     h:str # Local link or source path (`.ipynb`, `.md`, `.qmd`) to normalize
 ):
     "Convert a local source path in `SRC_EXTS` to its HTML destination path, preserving query and fragment"
-    if not h or _ext(h): return h
+    return _nav_target(h, {})[0]
+
+def _nav_target(h, by_src):
+    if not h or _ext(h): return h, None
     u = urlsplit(h)
     p = Path(u.path.lstrip('/'))
-    if p.suffix not in SRC_EXTS: return h
-    return urlunsplit(('', '', nbpath2html(p).as_posix(), u.query, u.fragment))
+    pg = by_src.get(str(p.with_suffix('') if p.suffix in DOC_EXTS else p))
+    if pg: dest = pg.dest
+    elif p.suffix in SRC_EXTS: dest = nbpath2html(p).as_posix()
+    else: return h, None
+    return urlunsplit(('', '', dest, u.query, u.fragment)), pg
 
 # %% #79b4d089
 def page_index(
@@ -220,13 +226,8 @@ def page_index(
 def _resolve_nav_item(o, by_src):
     res = dict(href=o) if isinstance(o, str) else dict(o)
     if h := res.get('href'):
-        u = urlsplit(h)
-        p = Path(u.path.lstrip('/'))
-        pg = None if _ext(h) else by_src.get(str(p.with_suffix('')) if p.suffix in DOC_EXTS else p.as_posix().rstrip('/') or '.')
-        if pg:
-            res['href'] = urlunsplit(('', '', pg.dest, u.query, u.fragment))
-            if not res.get('desc') and (desc := pg.meta.get('description')): res['desc'] = desc
-        else: res['href'] = dest_href(h)
+        res['href'],pg = _nav_target(h, by_src)
+        if pg and not res.get('desc') and (desc := pg.meta.get('description')): res['desc'] = desc
         res['text'] = res.get('text') or (pg.title if pg else res['href'])
     if res.get('children'): res['children'] = [_resolve_nav_item(c, by_src) for c in res['children']]
     return res
@@ -369,15 +370,14 @@ def _local_libs(data, pkg_nm):
 @patch
 def _proj_setup(src:SiteSource, settings, inputs, nbproc=None, mdproc=None):
     from fastship.doclinks import DocLookup, mod_syms
-    from fastship.pydocs import mod_page
     project = ProjectPages(src.proj, inputs, src.pkg, settings.get('exclude'), src.data, settings)
     libs = _local_libs(src.data, src.pkg.name if src.pkg else None)
-    extra = mod_syms(project.modules) if project.modules else None
+    extra = mod_syms(project.modules, project.specs) if project.modules else None
     proc = None if nbproc is False else nbproc
     if nbproc is None and inputs.notebooks:
         proc = DocProc(local_libs=libs, extra=extra)
     lookup = DocLookup(strip_libs=libs or None, local_libs=libs, extra=extra) if (libs or extra) else None
-    auto = [(page.rel, mod_page(m, path=py, lookup=lookup)) for m, py, page in project.specs]
+    auto = [(page.rel, page.module_doc.render(lookup)) for _,_,page in project.specs]
     def md(txt, rel):
         if not (proc and rel.endswith('.ipynb')): txt = _linkify_md(txt, lookup)
         return mdproc(txt, rel) if mdproc else txt
@@ -404,7 +404,7 @@ def read(src:SiteSource, cls=Site, nbproc=None, mdproc=None, scripts=True, n_wor
     inputs = SiteFiles(src.docs, settings.get('exclude'), scripts)
     proc, md, auto, mod_urls = src._proj_setup(settings, inputs, nbproc, mdproc) if src.proj else (
         None if nbproc is False else nbproc, mdproc, [], {})
-    pages, generated = inputs.render(proc, md, _exec_enabled(settings), n_workers)
+    pages, generated = inputs.render(proc, md, _exec_enabled(settings.get('execute')), n_workers)
     files = files + generated
     if src.proj:
         from fastship.llms import _page_llms
@@ -811,18 +811,23 @@ def render_page(
 
 # %% #e48c90d8
 @patch
-def _write_files(self:Site, out:Path):
-    pgd = {p.dest for p in self.pages if not p.is_meta_index} | {str(Path(p.dest).with_suffix('.md')) for p in self.pages if not p.is_meta_index}
-    seen = {}
+def _generated(self:Site, pages):
+    "Index the files from render scripts and check their destinations before replacing a build."
+    destinations = {dest for p in pages for dest in (p.dest, str(Path(p.dest).with_suffix('.md')))}
+    files = {}
     for f in self.files:
-        if f.dest in pgd: raise ValueError(f"Generated file {f.src} collides with a page at {f.dest}")
-        if f.dest in seen: raise ValueError(f"Generated files {seen[f.dest]} and {f.src} collide at {f.dest}")
+        if f.dest in destinations: raise ValueError(f"Generated file {f.src} collides with a page at {f.dest}")
+        if f.dest in files: raise ValueError(f"Generated files {files[f.dest].src} and {f.src} collide at {f.dest}")
         if f.dest in self.assets: raise ValueError(f"Generated file {f.src} collides with asset at {f.dest}")
-        seen[f.dest] = f.src
-    feeds = {self.feed_dest(p): xml for p in self.pages
-        if not p.is_meta_index and (fc := p.meta.get('listing')) and fc.get('feed') and (xml := self.rss_feed(p))}
-    for a, txt in {**{a: redirect_html(a, d) for a, d in self.redirects.items()}, **ASSETS, **feeds, **{f.dest: f.content for f in self.files}}.items():
-        (out/a).mk_write(txt)
+        files[f.dest] = f
+    return files
+
+@patch
+def _write_files(self:Site, out, pages, generated):
+    feeds = {self.feed_dest(p): xml for p in pages if (p.meta.get('listing') or {}).get('feed') and (xml := self.rss_feed(p))}
+    redirects = {a: redirect_html(a, d) for a,d in self.redirects.items()}
+    for a,txt in (redirects | ASSETS | feeds).items(): (out/a).mk_write(txt)
+    for a,f in generated.items(): (out/a).mk_write(f.content)
     for a in self.assets:
         (out/a).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(Path(self.root)/a, out/a)
@@ -844,15 +849,17 @@ def build(
 ):
     "Write every page as HTML and GFM, with the redirects, generated files, assets, and sitemap"
     out = resolve_output(self.root, out or self.settings.get('output'), proj=getattr(self, '_proj', None), inputs=getattr(self, '_inputs', ()))
+    pages = [p for p in self.pages if not p.is_meta_index]
+    generated = self._generated(pages)
     shutil.rmtree(out, ignore_errors=True)
     if unk := unknown_keys(self.settings, SITE_KEYS | SHIP_KEYS): warnings.warn(f"Fastship ignores these settings: {', '.join(unk)}")
     kwargs.setdefault('code_wrap', partial(code_wrap, highlight=hl) if (hl := _load_highlight(self.settings.get('highlight'))) else code_wrap)
-    assets, miss = self._static_files(), {}
-    for pg in (p for p in self.pages if not p.is_meta_index):
+    assets, miss = self.assets | generated.keys(), {}
+    for pg in pages:
         html, doc, m = self.render_page(pg, assets=assets, head=head, **kwargs)
         (out/pg.dest).mk_write(html)
         (out/pg.dest).with_suffix('.md').mk_write(doc.to_gfm(link=self.linker(pg, 'md', assets=assets)))
         if m: miss[pg.dest] = m
-    self._write_files(out)
+    self._write_files(out, pages, generated)
     run_sync(_build_search(out))
     return miss
