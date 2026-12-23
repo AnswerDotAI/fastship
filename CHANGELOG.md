@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.41
+
+### Bug Fixes
+
+- Fix notebook symbol links for renamed and excluded pages ([#85](https://github.com/AnswerDotAI/fastship/pull/85)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.40
 
 ### Bug Fixes
