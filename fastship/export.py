@@ -12,7 +12,7 @@ from .config import *
 from .maker import *
 from .maker import _retr_mdoc
 from .process import *
-from .doclinks import _build_modidx, nbglob, nbglob_cli
+from .doclinks import _refresh_modidx, nbglob, nbglob_cli
 from fastcore.utils import *
 
 from fastcore.script import *
@@ -101,13 +101,11 @@ def _export_procs(procs:str='', cfg=None):
 
 # %% #da49684d
 def _refresh_project(cfg, changed_nb):
-    from fastship.llms import sync_pkg_docs
     from fastship.cli import _write_readme
     lib = cfg.lib_path
     if lib and lib.exists():
         if (lib/INIT_PY).is_file() and (p := update_init_mdoc(lib)): yield p
-        if p := _build_modidx(lib, ship_path=cfg.ship_path): yield p
-    if p := sync_pkg_docs(cfg.root, cfg.data, ship_path=cfg.ship_path): yield p
+        if p := _refresh_modidx(cfg): yield p
     for contrib, nb in ((False, cfg.readme_nb), (True, cfg.contributing_nb)):
         if changed_nb and (not cfg.ship_path or (cfg.ship_path/nb).resolve() != changed_nb): continue
         if p := _write_readme(cfg, cfg.root, contributing=contrib, force=False): yield p

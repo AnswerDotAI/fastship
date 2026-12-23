@@ -30,7 +30,7 @@ dependencies = [
   "mdhtml[fill,hl]>=0.1.59",
   "packaging",
   "pagefind[bin]",
-  "pyskills>=0.0.45",
+  "pyskills>=0.0.53",
   "pyyaml>=6.0",
   "tomlkit>=0.13",
   "watchdog",

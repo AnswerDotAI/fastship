@@ -4,7 +4,8 @@ from fastcore.test import expect_fail
 from fastcore.utils import working_directory
 from watchdog.events import FileModifiedEvent, FileMovedEvent, DirModifiedEvent, DirDeletedEvent
 from fastship.cli import ship_docs, _rebuild, preview_change, _watch_changes
-from fastship.config import SHIP_KEYS, read_ship_cfg
+from fastcore.nbio import read_nb, write_nb
+from fastship.config import SHIP_KEYS, read_ship_cfg, toml_set
 from fastship.export import ship_export
 from fastship.scaffold import ship_new
 from fastship.pydocs import py_page_specs
@@ -84,6 +85,15 @@ def test_notebook_starter_exports(tmp_path):
         root = ship_new(f'demo-{kind}', kind=kind, nb=True, path=tmp_path)
         ship_export(root)
         assert (root/subdir/f'demo_{kind}'/'core.py').is_file()
+    src, index = root/'ship/00_core.ipynb', root/'demo_zig/_modidx.py'
+    nb = read_nb(src)
+    nb.cells[0].source += '\n- output-file: library.html'
+    write_nb(nb, src)
+    ship_export(root)
+    assert 'library.html#hello' in index.read_text()
+    toml_set(root/'pyproject.toml', 'tool.fastship', {'exclude':['00_core.ipynb']})
+    ship_export(root)
+    assert 'demo_zig.core.hello' not in index.read_text()
 
 
 def test_native_site_defaults(tmp_path):

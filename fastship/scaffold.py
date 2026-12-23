@@ -14,14 +14,14 @@ ship-new my-blog --kind site
 
 __all__ = ["ship_new", "ship_rs_init", "ship_npm_init", "ship_rs_build", "ship_zig_build"]
 
-import importlib.resources, json, re, shlex, shutil, subprocess
+import importlib.resources, json, re, shlex, shutil, subprocess, tomllib
 from pathlib import Path
 
 from fastcore.all import *  # Path, nested_idx, call_parse, CliError, write_if_changed, ...
 
 from .config import (DEFAULT_LABEL_GROUPS, branch as default_branch, find_project, get_config,
     gh_url, git_cmd, is_maturin_project, pages_url, project_type, read_ship_cfg, toml_set, write_npm_version)
-from .ghpages import docs_workflow, fastws_docs_install
+from .ghpages import _write_docs_workflow
 from .release import CHANGELOG_TMPL, _build_dist
 
 _NEW_VERSION = "0.1.0"
@@ -63,21 +63,19 @@ def _authors_toml(proj_name: str) -> str:
 def _read_asset(name: str) -> str: return importlib.resources.files("fastship").joinpath(*Path(name).parts).read_text(encoding="utf-8")
 
 
-def _scaffold(root: Path, files: dict, force: bool) -> Path:
+def _scaffold(root: Path, files: dict, force: bool, *cmds: str) -> Path:
     root = root.expanduser()
     if root.exists():
         if not force: raise FileExistsError(f"{root} already exists (use force=True to overwrite)")
         shutil.rmtree(root)
     files = {"LICENSE": _read_asset("LICENSE"), ".gitignore": _template_gitignore(), **files}
     for name, text in files.items(): (root / name).mk_write(text)
-    return root
-
-
-def _created(root: Path, *cmds: str) -> Path:
+    if (pyproj := files.get("pyproject.toml")) or "ship.toml" in files:
+        _write_docs_workflow(root, tomllib.loads(pyproj) if pyproj else None)
+        cmds = (*cmds, "ship-pages  # Run once after adding a GitHub remote")
     print(f"Created {root}")
     print(f"Next:\n  cd {root}")
     for o in cmds: print(f"  {o}")
-    if (root / ".github/workflows/docs.yml").is_file(): print("  ship-pages  # Run once after adding a GitHub remote")
     return root
 
 
@@ -491,17 +489,15 @@ def ship_new(
         home = {"ship/index.ipynb": _nb_json([mk_cell(f"# {proj}\n\n> {desc}", "markdown")])} if nb else {
             "ship/index.md": f"---\ntitle: {json.dumps(proj)}\ndescription: {json.dumps(desc)}\n---\n\nWelcome to **{proj}**.\n"}
         ship_toml = f"title = {json.dumps(proj)}\ndescription = {json.dumps(desc)}\n"
-        root = _scaffold(target, {"ship.toml": ship_toml, **home, ".github/workflows/docs.yml": docs_workflow(install="")}, force)
-        return _created(root, "ship-preview")
+        return _scaffold(target, {"ship.toml": ship_toml, **home}, force, "ship-preview")
 
     if kind == "crate":
         test = "cargo test"
-        root = _scaffold(target, {
+        return _scaffold(target, {
             "Cargo.toml": _cargo_package(proj, desc, gh_org) + "\n\n[dependencies]\n",
             "src/lib.rs": _template_crate_lib(),
             "README.md": _template_crate_readme(proj, desc, test),
-            ".github/workflows/ci.yml": _read_asset("templates/ci-crate.yml")}, force)
-        return _created(root, test)
+            ".github/workflows/ci.yml": _read_asset("templates/ci-crate.yml")}, force, test)
 
     nb_files = _starter_nbs(proj, desc) if nb else {}
     files = {"pyproject.toml": _pyproject(proj, pkg, desc, gh_org, nb, kind)}
@@ -512,8 +508,7 @@ def ship_new(
             "CHANGELOG.md": CHANGELOG_TMPL,
             "MANIFEST.in": _template_manifest("include CHANGELOG.md"),
             f"{pkg}/__init__.py": _template_init(desc),
-            ".github/workflows/ci.yml": _read_asset("templates/ci-python.yml"),
-            ".github/workflows/docs.yml": docs_workflow()}
+            ".github/workflows/ci.yml": _read_asset("templates/ci-python.yml")}
         commands = ["ship-export", "ship-test"] if nb else ["ship-test"]
     elif kind == "maturin":
         test, build = "cargo test --release && cargo develop && ship-test", "ship-rs-build"
@@ -528,8 +523,7 @@ def ship_new(
             "tests/hello.rs": _template_rs_rust_test(pkg),
             "README.md": _template_rs_readme(proj, desc, test, build),
             "DEV.md": _template_rs_dev(test, build),
-            ".github/workflows/ci.yml": _read_asset("templates/ci-maturin.yml").replace("__PROJ__", proj),
-            ".github/workflows/docs.yml": docs_workflow(rust=True, install=fastws_docs_install(proj))}
+            ".github/workflows/ci.yml": _read_asset("templates/ci-maturin.yml").replace("__PROJ__", proj)}
         commands = [test]
     else:
         test, build = "python build_lib.py && ship-test", "ship-zig-build"
@@ -544,11 +538,9 @@ def ship_new(
             "README.md": _template_zig_readme(proj, desc, test, build),
             "DEV.md": _template_zig_dev(test, build),
             "MANIFEST.in": _template_manifest("include build_lib.py", "include setup.py", "recursive-include src *.zig", f"recursive-exclude {pkg}/_lib *"),
-            ".github/workflows/ci.yml": _read_asset("templates/ci-zig.yml"),
-            ".github/workflows/docs.yml": docs_workflow()}
+            ".github/workflows/ci.yml": _read_asset("templates/ci-zig.yml")}
         commands = [test]
-    root = _scaffold(target, files | nb_files, force)
-    return _created(root, _PIP_DEV, *commands)
+    return _scaffold(target, files | nb_files, force, _PIP_DEV, *commands)
 
 
 @call_parse
