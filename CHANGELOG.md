@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.43
+
+### Bug Fixes
+
+- Fix notebook watching, source links and test cleanup ([#87](https://github.com/AnswerDotAI/fastship/pull/87)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.42
 
 ### Bug Fixes
