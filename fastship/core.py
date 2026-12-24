@@ -178,15 +178,15 @@ def md2doc(
     return Doc(body, frag, snake_keys(meta), fm, list(frag.warnings))
 
 # %% #ef96dfff
-def _iso_date(d):
-    try: return date.fromisoformat(str(d).strip()[:10])
-    except ValueError: return None
+def _date_parts(d):
+    s = str(d).strip()
+    try: dt = date.fromisoformat(s[:10])
+    except ValueError: return s, None
+    return f'{dt:%B} {dt.day}, {dt.year}', str(dt)
 
 def fmt_date(d):
     "Format an ISO date such as `2023-12-12` for display, returning other values unchanged"
-    if not d: return ''
-    if not (dt := _iso_date(d)): return str(d).strip()
-    return f'{dt:%B} {dt.day}, {dt.year}'
+    return _date_parts(d)[0] if d else ''
 
 # %% #dc701dd8
 def author_name(a, links=False):
@@ -220,15 +220,18 @@ def header(
     if not (t:=m.get('title')): return None
     cat = lambda c: A(c, cls='title-category', href=listing+cat_hash(c)) if listing else Span(c, cls='title-category')
     cats = [cat(str(c)) for c in listify(m.get('categories'))]
-    desc = Safe(str(mdhtml2html(md2mdhtml(f'{d}\n{{: .description}}', callbacks=_dash_cbs), auto_ids=False)).strip()) if (d := m.get('description')) else None
+    desc = None
+    if d := m.get('description'):
+        frag = md2mdhtml(f'{d}\n{{: .description}}', callbacks=_dash_cbs)
+        desc = Safe(str(mdhtml2html(frag, auto_ids=False)).strip())
     fields = []
     if auths := listify(m.get('author')):
-        items = [author_name(a, links=True) for a in auths]
-        fields.append(('Authors' if len(auths)>1 else 'Author', [x for i,o in enumerate(items) for x in ((', ', o) if i else (o,))]))
+        names = ((', ' if i else None, author_name(a, links=True)) for i,a in enumerate(auths))
+        fields.append(Div(Dt('Authors' if len(auths)>1 else 'Author'), Dd(*names)))
     if d := m.get('date'):
-        dt = _iso_date(d)
-        fields.append(('Published', [Time(fmt_date(d), datetime=str(dt)) if dt else fmt_date(d)]))
-    dl = Dl(*[Div(Dt(k), Dd(*v)) for k,v in fields], cls='title-meta') if fields else None
+        label, iso = _date_parts(d)
+        fields.append(Div(Dt('Published'), Dd(Time(label, datetime=iso) if iso else label)))
+    dl = Dl(*fields, cls='title-meta') if fields else None
     return Header(
         H1(dashes(str(t))),
         P(*cats, cls='title-categories') if cats else None,

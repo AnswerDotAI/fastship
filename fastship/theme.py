@@ -58,18 +58,25 @@ def regex_highlighter(
     langs:dict # Mapping from fence language name to `[(pattern, css_class_or_None), ...]`
 ):
     "Compile regex token rules per language into a `(text, lang) -> inner_html | None` highlighter"
-    compiled = {k: (re.compile('|'.join(f'(?P<g{i}>{p})' for i, (p, _) in enumerate(rules))), [c for _, c in rules])
-        for k, rules in langs.items() if rules}
+    compiled = {}
+    for lang, rules in langs.items():
+        patterns, classes = [], {}
+        for i,(pattern,cls) in enumerate(rules or ()):
+            name = f'g{i}'
+            patterns.append(f'(?P<{name}>{pattern})')
+            classes[name] = escape(cls) if cls else None
+        if patterns: compiled[lang] = re.compile('|'.join(patterns)), classes
+
     def _hl(text, lang):
-        if not (spec := compiled.get(lang)): return None
-        rx, cls = spec
+        if lang not in compiled: return None
+        rx, classes = compiled[lang]
         out, pos = [], 0
         for m in rx.finditer(text):
-            if m.start() > pos: out.append(escape(text[pos:m.start()]))
-            c, tok = cls[int(m.lastgroup[1:])], escape(m.group())
-            out.append(f'<span class="{escape(c)}">{tok}</span>' if c else tok)
+            out.append(escape(text[pos:m.start()]))
+            cls, tok = classes[m.lastgroup], escape(m.group())
+            out.append(f'<span class="{cls}">{tok}</span>' if cls else tok)
             pos = m.end()
-        if pos < len(text): out.append(escape(text[pos:]))
+        out.append(escape(text[pos:]))
         return ''.join(out)
     return _hl
 
