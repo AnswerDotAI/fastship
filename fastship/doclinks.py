@@ -59,22 +59,21 @@ def _get_exps(mod: str) -> dict[str, int]:
     return d
 
 
+def _linked_syms(syms, blob, base='/'):
+    def qualify(mod, target):
+        if not isinstance(target, tuple): return target
+        page, py = target
+        return urljoin(base, page), mod, urljoin(blob, py) if blob and py else ''
+    return {mod:{name:qualify(mod, v) for name,v in d.items()} for mod,d in syms.items()}
+
+
 def _qual_syms(entries: dict, local: bool) -> dict:
     settings = entries['settings']
     if not local and 'doc_host' not in settings: return entries
-
-    def qualify(mod, s):
-        if not isinstance(s, tuple): return s
-        nb,py = s
-        if local: nb = '/' + nb.lstrip('/')
-        else:
-            base = urljoin(settings['doc_host'].rstrip('/') + '/', settings['doc_baseurl'])
-            nb = urljoin(base.rstrip('/') + '/', nb)
-        gh = urljoin(settings['git_url'].rstrip('/') + '/', f'blob/{settings["branch"]}/{py}') if settings.get('git_url') and py else ''
-        return nb,mod,gh
-
-    syms = {mod:{name:qualify(mod, v) for name,v in d.items()} for mod,d in entries['syms'].items()}
-    return {'syms': syms, 'settings': settings}
+    base = '/' if local else urljoin(settings['doc_host'].rstrip('/') + '/', settings['doc_baseurl'])
+    url = settings.get('git_url')
+    blob = f'{url.rstrip("/")}/blob/{settings["branch"]}/' if url else ''
+    return {'syms': _linked_syms(entries['syms'], blob, base.rstrip('/') + '/'), 'settings': settings}
 
 
 def _local_extra(extra: dict) -> dict:
@@ -85,14 +84,11 @@ def _local_extra(extra: dict) -> dict:
     return {mod: {k: _norm(v) for k, v in d.items()} for mod, d in extra.items()}
 
 
-def _strip_mod_syms(mod_syms_d: dict, skip_mods: set) -> dict:
-    stripped = {}
-    for mod, dets in mod_syms_d.items():
+def _add_short_names(syms, modules, skip_mods):
+    "Keep qualified names and the first definition of each bare name."
+    for mod, names in modules.items():
         if mod in skip_mods: continue
-        for k, v in dets.items():
-            k = remove_prefix(k, f'{mod}.')
-            if k not in stripped: stripped[k] = v
-    return stripped
+        for k,v in names.items(): syms.setdefault(remove_prefix(k, f'{mod}.'), v)
 
 
 def _load_ep(ep):
@@ -100,25 +96,22 @@ def _load_ep(ep):
     return ep.load()
 
 
+def _lib_names(libs): return tuple(libs.split()) if isinstance(libs, str) else tuplify(libs)
+
+
 @functools.lru_cache(None)
-def _build_lookup_table(strip_libs=(), incl_libs=None, skip_mods=None, local_libs=()):
-    skip_mods = setify(skip_mods)
-    strip_libs = L(strip_libs.split() if isinstance(strip_libs, str) else strip_libs)
-    local_set = set(L(local_libs.split() if isinstance(local_libs, str) else local_libs))
-    if incl_libs is not None: incl_libs = (L(incl_libs) + strip_libs).unique()
-    entries = {}
+def _build_lookup_table(strip_libs, incl_libs, skip_mods, local_libs):
+    if incl_libs is not None: incl_libs = set(incl_libs).union(strip_libs)
+    entries, eps = {}, entry_points()
     for grp in ('nbdev', 'fastship'):
-        for o in entry_points(group=grp):
+        for o in eps.select(group=grp):
             if incl_libs is not None and o.dist.name not in incl_libs and o.name not in incl_libs: continue
-            try: entries[o.name] = _qual_syms(_load_ep(o), local=o.name in local_set)
+            try: entries[o.name] = _qual_syms(_load_ep(o), local=o.name in local_libs)
             except Exception: pass
-    py_syms = merge(*L(o['syms'].values() for o in entries.values()).concat())
-    for m in strip_libs:
-        if m in entries: py_syms = merge(_strip_mod_syms(entries[m]['syms'], skip_mods), py_syms)
-    return entries, py_syms
-
-
-def _hashable(x): return tuple(x) if isinstance(x, (list, set)) else x
+    syms = merge(*(names for o in entries.values() for names in o['syms'].values()))
+    for name in strip_libs:
+        if name in entries: _add_short_names(syms, entries[name]['syms'], skip_mods)
+    return entries, syms
 
 
 _active_lookup = None
@@ -146,12 +139,14 @@ class DocLookup:
         if strip_libs is None:
             cfg = get_config()
             strip_libs = cfg.get('strip_libs') or (cfg.pkg or norm_mod(cfg.lib_name)) if (cfg.pyproject or cfg.ship_file) else ()
-        args = (_hashable(strip_libs), _hashable(incl_libs), _hashable(skip_mods), _hashable(local_libs))
-        self.entries, self.syms = _build_lookup_table(*args)
+        incl = None if incl_libs is None else tuplify(incl_libs)
+        skip = frozenset(listify(skip_mods))
+        self.entries, self.syms = _build_lookup_table(_lib_names(strip_libs), incl, skip, _lib_names(local_libs))
         if extra:
             norm = _local_extra(extra)
             flat = merge(*norm.values())
-            self.syms = merge(self.syms, _strip_mod_syms(norm, setify(skip_mods)), flat)
+            _add_short_names(flat, norm, skip)
+            self.syms = self.syms | flat
         self.aliases = {n: o.__name__ for n, o in (ns or {}).items() if isinstance(o, types.ModuleType)}
 
     def _resolve(self, s: str) -> str:
@@ -319,6 +314,13 @@ def _nb_syms(mod_name, loc, rel, text):
     return {mod_name: d} if d else {}
 
 
+def _project_syms(project, blob=''):
+    syms = mod_syms(project.modules, project.specs)
+    for name, (loc, py, text) in project.exports.items():
+        syms.update(_nb_syms(name, loc, py.relative_to(project.proj), text))
+    return _linked_syms(syms, blob) if blob else syms
+
+
 def _refresh_modidx(cfg):
     "Use one page inventory for the symbol links and the installed documentation catalog."
     from .llms import page_catalog
@@ -328,9 +330,6 @@ def _refresh_modidx(cfg):
     eps = nested_idx(cfg.data, 'project', 'entry-points') or {}
     project = ProjectPages(cfg.root, SiteFiles(cfg.ship_path, excl), dest, excl, cfg.data, cfg.ship)
     if not project.exports and 'fastship' not in eps and not (dest/'_modidx.py').is_file(): return
-    syms = mod_syms(project.modules, project.specs)
-    for name, (loc, py, text) in project.exports.items():
-        syms.update(_nb_syms(name, loc, py.relative_to(dest.parent), text))
     settings = modidx_settings(cfg)
     tree = page_catalog(dest, cfg.ship, project.pages(), project.urls)
-    return write_modidx(dest, syms, settings, docs=tree)
+    return write_modidx(dest, _project_syms(project), settings, docs=tree)

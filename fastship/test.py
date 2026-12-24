@@ -75,6 +75,14 @@ def nb_test_cells(
     return [c for c in nb.cells if eligible(c)] if eligible else []
 
 
+def _leak_msg(k, fn): return f"{fn}: {len(k.leaks)} leaked task(s) survived cancellation\n" if k.leaks else ""
+
+
+def _report(fn, err, showerr, do_print):
+    if err and showerr: sys.__stderr__.write(err.rstrip() + "\n")
+    if do_print: print(f"- Completed {fn}")
+
+
 def test_nb(
     fn, # Notebook path to test
     skip_flags=None, # Flags marking cells to skip
@@ -114,22 +122,20 @@ def test_nb(
             elapsed = cell.metadata["execution"]["total"]
             if cell_timing_min is not None and elapsed > cell_timing_min: print(f"{fn.name}:{cell.id}: {elapsed:.3f}s")
 
-        start = time.time()
+        start = time.monotonic()
         from execnb.shell import CaptureShell
-        with CaptureShell(fn) as k:
-            if standalone: k.install()
-            if do_print: print(f"Starting {fn}")
-            try:
+        k, err = CaptureShell(fn), ""
+        try:
+            with k:
+                if standalone: k.install()
+                if do_print: print(f"Starting {fn}")
                 with working_directory(fn.parent):
                     k.run_all(nb, exc_stop=True, preproc=lambda c: not eligible(c), postproc=_postproc, verbose=verbose, cell_timeout=cell_timeout)
-                    if save: write_nb(nb, fn)
-                    res = True
-            except Exception:
-                if showerr: sys.__stderr__.write((k.prettytb(fname=fn) or traceback.format_exc()) + "\n")
-                res = False
-        if k.leaks and showerr: sys.__stderr__.write(f"{fn}: {len(k.leaks)} leaked task(s) survived cancellation\n")
-        if do_print: print(f"- Completed {fn}")
-        return res, time.time() - start
+            if save and not k.leaks: write_nb(nb, fn)
+        except Exception: err = k.prettytb(fname=fn) or traceback.format_exc()
+        err += _leak_msg(k, fn)
+        _report(fn, err, showerr, do_print)
+        return not err, time.monotonic() - start
 
 
 def _test_config(target):
@@ -192,8 +198,7 @@ def test_py(
     if do_print: print(f"Starting {fn}")
     ok, dt, err = run_py_mod(fn, mod_nm=mod_nm, pkg=pkg, root=root, skip_flags=skip_flags, force_flags=force_flags,
         verbose=verbose, timeout=timeout)
-    if err and showerr: sys.__stderr__.write(err.rstrip() + "\n")
-    if do_print: print(f"- Completed {fn}")
+    _report(fn, err, showerr, do_print)
     return ok, dt
 
 
@@ -267,7 +272,7 @@ def run_py_mod(
             steps = [s for s in _py_steps(body, vars(mod), mod.__package__) if eligible(mk_cell(s.code), s.directives)]
             if steps:
                 with CaptureShell(root, timeout=timeout, user_module=mod) as k: err = _exec_steps(k, steps, fn, verbose)
-                if k.leaks: err = f"{err}{fn}: {len(k.leaks)} leaked task(s) survived cancellation\n"
+                err += _leak_msg(k, fn)
     except BaseException: err = traceback.format_exc()
     return not err, time.monotonic() - t0, err
 
@@ -491,8 +496,8 @@ def ship_test(
     **kwargs,
 ) -> None:
     "Run notebook tests, literate `.py` module tests, and `pytest` (when `tests/` or `testpaths` is present)."
-    if path and not Path(path).expanduser().exists(): kwargs["path_glob"], path = os.path.abspath(path), str(Path.cwd())
     target = Path(path).expanduser().resolve() if path else None
+    if target and not target.exists(): kwargs["path_glob"], target = str(target), Path.cwd()
     cfg = _test_config(target)
     root, ship_dir = cfg.root, cfg.ship_path
     skip_flags = () if do_all else cfg.tst_flags

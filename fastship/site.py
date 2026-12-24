@@ -309,6 +309,7 @@ class SiteSource:
         docs = ship_src_dir(r, self.ship, self.data) if (self.proj == r or (r/CFG_FILE).is_file()) else r
         self.docs = None if self.proj and not docs.is_dir() else docs
         self.defaults = project_defaults(self.proj, self.data, self.ship) if self.proj else {}
+        self.repo_blob = repo_blob_base(self.proj, self.data, self.ship) if self.proj else ''
         try: self.pkg = find_pkg_path(self.proj, self.data, self.ship) if self.proj else None
         except FileNotFoundError: self.pkg = None
 
@@ -369,10 +370,10 @@ def _local_libs(data, pkg_nm):
 # %% #579a867f
 @patch
 def _proj_setup(src:SiteSource, settings, inputs, nbproc=None, mdproc=None):
-    from fastship.doclinks import DocLookup, mod_syms
+    from fastship.doclinks import DocLookup, _project_syms
     project = ProjectPages(src.proj, inputs, src.pkg, settings.get('exclude'), src.data, settings)
     libs = _local_libs(src.data, src.pkg.name if src.pkg else None)
-    extra = mod_syms(project.modules, project.specs) if project.modules else None
+    extra = _project_syms(project, src.repo_blob)
     proc = None if nbproc is False else nbproc
     if nbproc is None and inputs.notebooks:
         proc = DocProc(local_libs=libs, extra=extra)
@@ -416,7 +417,7 @@ def read(src:SiteSource, cls=Site, nbproc=None, mdproc=None, scripts=True, n_wor
                 settings.get('site_url', ''), src.defaults.get('description', ''))
             files += [GeneratedFile(nm, nm, body) for nm, body in llms_files.items() if nm not in have]
     site = cls(pages, root=inputs, files=files, **settings)
-    if src.proj: site._proj, site._inputs, site._repo_root, site._repo_blob = src.proj, (src.pkg,), src.proj, repo_blob_base(src.proj, src.data, src.ship)
+    if src.proj: site._proj, site._inputs, site._repo_root, site._repo_blob = src.proj, (src.pkg,), src.proj, src.repo_blob
     return site
 
 # %% #f9188fed

@@ -5,7 +5,7 @@ Run `ship-docs [path]` to build a site, `ship-preview [path]` to rebuild and ser
 # - order: 20
 
 import json, shutil, subprocess, sys, threading, time, webbrowser
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, nullcontext
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -69,18 +69,10 @@ def preview_change(event, root, out):
 
 @contextmanager
 def _watch_changes(root, out):
-    from watchdog.observers import Observer
-    from watchdog.events import FileSystemEventHandler
     changed = threading.Event()
-    handler = FileSystemEventHandler()
-    handler.on_any_event = lambda event: preview_change(event, root, out) and changed.set()
-    observer = Observer()
-    observer.schedule(handler, str(root), recursive=True)
-    observer.start()
-    try: yield changed
-    finally:
-        observer.stop()
-        observer.join()
+    def on_change(event):
+        if preview_change(event, root, out): changed.set()
+    with fs_watchdog(on_change, root): yield changed
 
 
 def _wait_change(changed):
@@ -100,10 +92,9 @@ def serve_preview(
     "Serve build output and rerun `cmd` when source files change."
     from .site import resolve_output
     root = Path(root).expanduser().resolve()
-    out = resolve_output(None, out)
-    if root.is_relative_to(out): raise ValueError('Output must not contain the watched directory')
+    out = resolve_output(None, out, proj=root)
     http = partial(SimpleHTTPRequestHandler, directory=str(out))
-    with suppress(KeyboardInterrupt), _watch_changes(root, out) as changed, ThreadingHTTPServer((host, port), http) as server:
+    with _watch_changes(root, out) as changed, ThreadingHTTPServer((host, port), http) as server:
         _rebuild(root, out, cmd)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -208,9 +199,10 @@ def fs_watchdog(func, path, recursive:bool=True):
     "File system watchdog dispatching events to `func`."
     from watchdog.observers import Observer
     from watchdog.events import FileSystemEventHandler
-    class _ProcessHandler(FileSystemEventHandler): dispatch = func
+    handler = FileSystemEventHandler()
+    handler.on_any_event = func
     observer = Observer()
-    observer.schedule(_ProcessHandler(), str(path), recursive=recursive)
+    observer.schedule(handler, str(path), recursive=recursive)
     observer.start()
     try: yield
     except KeyboardInterrupt: pass
