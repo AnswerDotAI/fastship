@@ -554,7 +554,9 @@ def _docs_url(root, urls, slug=None):
 def modidx_settings(cfg: ShipConfig) -> dict:
     "Build the settings for `pkg/_modidx.py` from the resolved project configuration."
     s = dict(branch=cfg.branch, lib_path=cfg.lib_path.relative_to(cfg.root).as_posix())
-    if cfg.user and cfg.repo: s['git_url'] = gh_url(cfg.user, cfg.repo)
+    url = cfg.git_url.removesuffix('.git')
+    if 'github.com/' in url and cfg.user and cfg.repo: url = gh_url(cfg.user, cfg.repo)
+    if url: s['git_url'] = url
     if cfg.doc_host: s |= dict(doc_host=cfg.doc_host, doc_baseurl=cfg.doc_baseurl)
     return s
 
