@@ -23,6 +23,7 @@ from fastcore.all import *
 from fastcore.meta import delegates
 from fastcore.nbio import fm_default_eval, mk_cell, read_nb, write_nb
 from fastcore.project import project_root
+from fastcore.pyparse import str_expr
 
 from .config import SHIP_DEFAULTS, find_pkg_path, import_obj, ship_cfg, ship_src_dir
 from .doclinks import nbglob, nbglob_cli
@@ -291,21 +292,19 @@ class PyStep(NamedTuple):
     directives: dict[str, str] # Parsed `#| key: val` directives
 
 
-def _is_str_expr(node: ast.AST) -> bool:
-    return isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
-
-
-def _blocks_from_doc(doc: str, base_lineno: int, label: str, defaults: dict = None) -> list[PyStep]:
+def _blocks_from_doc(doc: str | None, base_lineno: int, label: str, section=False) -> list[PyStep]:
     if not doc: return []
     clean = inspect.cleandoc(doc)
-    base_dirs = {k: v for k, v in (defaults or {}).items() if k != "hide"}
-    return [PyStep(code, base_lineno + off, label, base_dirs | mk_cell(code).directives) for code, off in py_fences(clean)]
+    defaults = mk_cell(clean).directives if section else {}
+    defaults.pop("hide", None)
+    return [PyStep(code, base_lineno + off, label, defaults | mk_cell(code).directives) for code, off in py_fences(clean)]
 
 
 def _def_doc_steps(node: ast.AST, prefix: str = "") -> list[PyStep]:
     if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) or not node.body: return []
     qual = f"{prefix}{node.name}"
-    res = _blocks_from_doc(node.body[0].value.value, node.body[0].lineno, f"{qual} docstring") if _is_str_expr(node.body[0]) else []
+    first = node.body[0]
+    res = _blocks_from_doc(str_expr(first), first.lineno, f"{qual} docstring")
     if isinstance(node, ast.ClassDef):
         for sub in node.body: res += _def_doc_steps(sub, f"{qual}.")
     return res
@@ -330,15 +329,10 @@ def py_steps(
 
 def _py_steps(body, ns, pkg):
     steps, deferred = [], []
-    start_idx = 0
-    if body and _is_str_expr(body[0]):
-        start_idx = 1
-        deferred = _blocks_from_doc(body[0].value.value, body[0].lineno, "module docstring")
-    for node in body[start_idx:]:
-        if _is_str_expr(node):
-            clean = inspect.cleandoc(node.value.value)
-            top_dirs = mk_cell(clean).directives
-            steps += _blocks_from_doc(clean, node.lineno, f"L{node.lineno} section", defaults=top_dirs)
+    for i,node in enumerate(body):
+        if (text := str_expr(node)) is not None:
+            if i: steps += _blocks_from_doc(text, node.lineno, f"L{node.lineno} section", section=True)
+            else: deferred = _blocks_from_doc(text, node.lineno, "module docstring")
         elif isinstance(node, ast.ImportFrom) and ns is not None and pkg: steps += _import_native_steps(node, ns, pkg)
         else: steps += _def_doc_steps(node)
     return steps + deferred
