@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.45
+
+### Bug Fixes
+
+- Exclude previously released changes from changelogs ([#97](https://github.com/AnswerDotAI/fastship/pull/97)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.44
 
 ### New Features
