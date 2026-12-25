@@ -135,9 +135,9 @@ def _publisher(cfg: ShipConfig) -> str:
     return "tag" if cfg.ship.get("release") == "tag" or kind != "python" else "local"
 
 
-def _refresh_artifacts(cfg) -> list[Path]:
+def _stage_exports(g: Git):
     from .export import ship_export
-    return ship_export(cfg.root) or []
+    return _stage_artifacts(g, ship_export(g.d))
 
 
 def _stage_artifacts(g: Git, paths: list[Path]):
@@ -176,8 +176,11 @@ async def _prepare_release(rel, no_changelog: bool, no_editor: bool, yes: bool):
     if not yes and not input("Make release now? (y/n) ").lower().startswith("y"): sys.exit(1)
 
 
+def _tracked_changes(g: Git): return bool(g.status(porcelain=True, untracked_files="no").stdout)
+
+
 def _commit_release(g: Git):
-    if g.status(porcelain=True, untracked_files="no").strip(): g.commit("-am", "release")
+    if _tracked_changes(g): g.commit("-am", "release")
     g.push()
 
 
@@ -192,10 +195,10 @@ def _tag_release(cfg: ShipConfig, version_src) -> str:
     "Push an annotated `v<version>` tag for CI publication, bump to the next dev version, and return without waiting for CI."
     version, _ = version_src
     g = Git(cfg.root, raise_exc=True)
-    if g.status(porcelain=True, untracked_files="no").strip(): raise CliError("Uncommitted changes: commit or stash before releasing")
+    if _tracked_changes(g): raise CliError("Uncommitted changes: commit or stash before releasing")
     if cfg.pyproject is not None:
-        rels = _stage_artifacts(g, _refresh_artifacts(cfg))
-        if rels and g.diff("--cached", "--name-only", "--", *rels).strip():
+        rels = _stage_exports(g)
+        if rels and g.diff("--cached", "--name-only", "--", *rels).stdout:
             g.commit("--only", "-m", "update generated files", "--", *rels)
     tag = f"v{version}"
     if re.search(r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]|skip-checks:\s*true", g.log("-1", "--format=%B"), re.I):
@@ -303,8 +306,8 @@ async def ship_release(
     version_copies(version, cfg.version_files)
     if pub == "tag": return _tag_release(cfg, version_src)
     rel = Release(repo=repo, token=token, cfg=cfg)
-    await _prepare_release(rel, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
-    _stage_artifacts(rel.git, _refresh_artifacts(cfg))
+    await _prepare_release(rel, no_changelog, no_editor, yes)
+    _stage_exports(rel.git)
     if not cfg.gh_only: _build_dist(cfg, wheel_only=wheel_only)
     _commit_release(rel.git)
     await rel.release()
@@ -349,7 +352,7 @@ async def ship_release_gh(
 ):
     "Update `CHANGELOG.md`, optionally edit it, commit and push tracked changes, and create a GitHub release."
     rel = Release(repo=repo, token=token)
-    await _prepare_release(rel, no_changelog=no_changelog, no_editor=no_editor, yes=yes)
+    await _prepare_release(rel, no_changelog, no_editor, yes)
     _commit_release(rel.git)
     print(f"GitHub release created: {(await rel.release()).version}")
 
@@ -384,22 +387,23 @@ async def ship_pr(
     ahead, behind = map(int, g.rev_list("--count", "--left-right", f"HEAD...origin/{default}").stdout.split())
     if behind: raise CliError(f"Local {default} is behind origin. Run: git pull")
 
-    has_changes = bool(g.status(porcelain=True, untracked_files="no").stdout)
+    has_changes = _tracked_changes(g)
     if not ahead and not has_changes: raise CliError("Nothing to PR: no unpushed commits and no uncommitted changes")
 
-    slug = re.sub(r"[^a-zA-Z0-9]+", "-", title.lower()).strip("-")[:50]
-    if len(slug) == 50: slug = slug.rsplit("-", 1)[0]
-    pr_branch = branch or f"pr/{slug}"
+    if not branch:
+        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:50]
+        if len(slug) == 50: slug = slug.rsplit("-", 1)[0]
+        branch = f"pr/{slug}"
     gh = _gh_api(token, g.d, repo=repo)
-    if body == "-": pr_body = sys.stdin.read().strip()
-    else: pr_body = Path(body).read_text(encoding="utf-8").strip() if body and "\n" not in body and os.path.exists(body) else body
-    g.switch("-c", pr_branch)
+    if body == "-": body = sys.stdin.read().strip()
+    elif body and "\n" not in body and os.path.isfile(body): body = Path(body).read_text(encoding="utf-8").strip()
+    g.switch("-c", branch)
 
     try:
         if has_changes: g.commit("-am", title)
-        g.push("-u", "origin", pr_branch)
+        g.push("-u", "origin", branch)
 
-        pr = await gh.pulls.create(title=title, head=pr_branch, base=default, body=pr_body)
+        pr = await gh.pulls.create(title=title, head=branch, base=default, body=body)
         print(f"Created PR #{pr.number}: {pr.html_url}")
 
         await gh.issues.add_labels(pr.number, labels=[label])
@@ -407,12 +411,12 @@ async def ship_pr(
         await gh.pulls.merge(pr.number, merge_method="squash", commit_title=title)
         print(f"Merged PR #{pr.number}")
 
-        try: await gh.git.delete_ref(f"heads/{pr_branch}")
+        try: await gh.delete_branch(branch)
         except Exception: pass
 
     finally: g.switch(default)
 
     g.fetch("origin")
     g.reset("--hard", f"origin/{default}")
-    g.branch("-D", pr_branch)
+    g.branch("-D", branch)
     print(f"Done! {default} updated to include squashed commit.")

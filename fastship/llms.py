@@ -235,13 +235,6 @@ def pkg_llms(
     return '\n\n'.join(parts) + '\n', comps
 
 
-
-def _project_dirs(cfg, ship_path, pkg_path=None):
-    docs = Path(ship_path).expanduser().resolve() if ship_path else cfg.ship_path
-    if pkg_path is not None: pkg_path = Path(pkg_path).expanduser().resolve()
-    elif cfg.pkg_path and cfg.pkg_path.is_dir(): pkg_path = cfg.pkg_path
-    return docs, pkg_path
-
 def project_llms(
     root: str | Path = None, # Project root directory (defaults to current project)
     data: dict = None, # Optional parsed `pyproject.toml` mapping
@@ -256,7 +249,9 @@ def project_llms(
     "Build the project's `llms.txt` and `llms-*.txt` files in memory from the single page list."
     cfg = get_config(root)
     data, ship = ifnone(data, cfg.data), ifnone(ship, cfg.ship)
-    ddir, pkg_path = _project_dirs(cfg, ship_path, pkg_path)
+    ddir = Path(ship_path).expanduser().resolve() if ship_path else cfg.ship_path
+    if pkg_path is not None: pkg_path = Path(pkg_path).expanduser().resolve()
+    elif cfg.pkg_path and cfg.pkg_path.is_dir(): pkg_path = cfg.pkg_path
     if pages is None or mod_urls is None:
         from .site import discover_project_pages
         found, urls = discover_project_pages(cfg.root, ddir, pkg_path, set(L(ship.get('exclude'))), data, ship)

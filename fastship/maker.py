@@ -90,15 +90,15 @@ def _retr_mdoc(cells, url=None):
     "Module docstring from md cells with an export directive, plus `exportd` cells (code fenced)"
     def _doc(o):
         d = getattr(o,'directives_',{})
-        if o.cell_type=='markdown' and {'export','exportd'}&set(d): return o.source.rstrip()
+        if o.cell_type=='markdown' and {'export','exportd'}.intersection(d): return o.source.rstrip()
         if o.cell_type=='code' and 'exportd' in d: return fenced(o.source.rstrip(), 'python')
     md1 = first(o for o in cells if o.cell_type=='markdown' and o.source.startswith('# '))
     if not md1: return ''
     lines = takewhile(lambda l: l.startswith('> '), dropwhile(lambda l: not l.startswith('> '), md1.source.splitlines()))
     summ = '\n'.join(l.lstrip('> ').strip() for l in lines)
-    parts = L(summ) + L(cells).map(_doc)
+    parts = [summ, *map(_doc, cells)]
     if url: parts.append(f'Docs: {url}')
-    mdoc = '\n\n'.join(parts.filter()).strip()
+    mdoc = '\n\n'.join(filter(None, parts)).strip()
     return _doc_literal(mdoc) + '\n\n' if mdoc else ''
 
 # %% #c9e055fe

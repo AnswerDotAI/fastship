@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 from fastcore.all import *
 from fastcore.meta import delegates
-from fastcore.nbio import fm_default_eval, mk_cell, write_nb
+from fastcore.nbio import fm_default_eval, mk_cell, read_nb, write_nb
 from fastcore.project import project_root
 
 from .config import SHIP_DEFAULTS, find_pkg_path, import_obj, ship_cfg, ship_src_dir
@@ -51,6 +51,12 @@ def _test_env(basepath=None, handler=None):
         else: os.environ["IN_TEST"] = prev
 
 
+def _nb_tests(fn, skip_flags, force_flags):
+    nb = fn if isinstance(fn, dict) else read_nb(fn)
+    NBProcessor(nb=nb, rm_directives=False)
+    return nb, nb_run_filter(nb, skip_flags, force_flags)
+
+
 def nb_test_cells(
     fn, # Notebook path or `Notebook`
     skip_flags=None, # Flags marking cells to skip
@@ -70,8 +76,7 @@ def nb_test_cells(
         assert len(cells) < len(nb_test_cells(_nb))
     ```
     """
-    nb = NBProcessor(nb=fn, rm_directives=False, process=True).nb if isinstance(fn, dict) else NBProcessor(fn, rm_directives=False, process=True).nb
-    eligible = nb_run_filter(nb, skip_flags, force_flags)
+    nb, eligible = _nb_tests(fn, skip_flags, force_flags)
     return [c for c in nb.cells if eligible(c)] if eligible else []
 
 
@@ -114,8 +119,7 @@ def test_nb(
     standalone = not in_notebook()
     handler = interrupt if standalone and threading.current_thread() is threading.main_thread() else None
     with _test_env(basepath, handler):
-        nb = NBProcessor(fn, rm_directives=False, process=True).nb
-        eligible = nb_run_filter(nb, skip_flags, force_flags)
+        nb, eligible = _nb_tests(fn, skip_flags, force_flags)
         if eligible is None: return True, 0.0
 
         def _postproc(cell):
@@ -147,15 +151,12 @@ def _test_config(target):
     return AttrDict(SHIP_DEFAULTS | ship, root=root, data=data, pkg_path=pkg, ship_path=ship_src_dir(root, ship))
 
 
-def _mod_info(fn: Path, pkg_path: Path) -> tuple[str, str]:
+def _mod_info(fn: Path, pkg_path: Path, mod_nm=None) -> tuple[str, str]:
+    init = fn.name == "__init__.py"
+    if mod_nm is not None: return mod_nm, mod_nm if init else mod_nm.rpartition(".")[0]
     if not pkg_path or not fn.is_relative_to(pkg_path): return fn.stem, ""
-    pkg_name = pkg_path.name
-    rel = fn.relative_to(pkg_path)
-    if rel.name == "__init__.py":
-        nm = ".".join([pkg_name, *rel.parts[:-1]])
-        return nm, nm
-    parts = [pkg_name, *rel.with_suffix("").parts]
-    return ".".join(parts), ".".join(parts[:-1])
+    pkg = ".".join((pkg_path.name, *fn.parent.relative_to(pkg_path).parts))
+    return (pkg if init else f"{pkg}.{fn.stem}"), pkg
 
 
 def _pytest_testpaths(root: Path, data: dict) -> list[Path]:
@@ -253,13 +254,12 @@ def run_py_mod(
     src = fn.read_text(encoding="utf-8")
     tree, fm = _parse_header(src)
     if str2bool(fm.get("skip_exec", False)): return True, 0.0, ""
+    pkg_path = None
     if root is None or mod_nm is None:
         cfg = _test_config(root or fn)
-        root = ifnone(root, cfg.root)
-        if mod_nm is None:
-            mod_nm, inferred = _mod_info(fn, cfg.pkg_path)
-            pkg = ifnone(pkg, inferred)
-    if pkg is None: pkg = mod_nm.rpartition(".")[0]
+        root, pkg_path = ifnone(root, cfg.root), cfg.pkg_path
+    mod_nm, inferred = _mod_info(fn, pkg_path, mod_nm)
+    pkg = ifnone(pkg, inferred)
     depth = pkg.count(".")+1
     basepath = fn.parents[depth] if pkg and depth < len(fn.parents) else None
     eligible = _run_filter(fm_default_eval(fm), skip_flags, force_flags)
@@ -460,11 +460,9 @@ def _test_targets(target, cfg, ignore_fname, file_re, **kwargs):
         if target.suffix == ".py":
             mods = _find_test_mods(target, cfg)
             return [], mods, None if mods else target
-    tpaths = _pytest_testpaths(cfg.root, cfg.data)
-    root = cfg.root
-    whole_project = target is None or target == root
-    use_pytest = tpaths and not file_re and not kwargs.get("path_glob")
-    if not whole_project and use_pytest and any(target.is_relative_to(tp) for tp in tpaths): return [], [], target
+    tpaths = [] if file_re or kwargs.get("path_glob") else _pytest_testpaths(cfg.root, cfg.data)
+    whole_project = target is None or target == cfg.root
+    if not whole_project and any(target.is_relative_to(tp) for tp in tpaths): return [], [], target
     src = cfg.ship_path if whole_project else target
     nbs = []
     if src and src.exists():
@@ -472,7 +470,7 @@ def _test_targets(target, cfg, ignore_fname, file_re, **kwargs):
         files = nbglob(src, as_path=True, file_re=file_re, **kwargs)
         nbs = [f for f in sorted(files) if not ignore_fname or not (f.parent/ignore_fname).exists()]
     mods = _find_test_mods(target, cfg, file_re=file_re, path_glob=kwargs.get("path_glob"))
-    pytest_target = (root if whole_project else target) if use_pytest and (whole_project or not (nbs or mods)) else None
+    pytest_target = (target or cfg.root) if tpaths and (whole_project or not (nbs or mods)) else None
     return nbs, mods, pytest_target
 
 
