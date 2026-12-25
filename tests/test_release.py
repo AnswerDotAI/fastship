@@ -48,3 +48,11 @@ def test_stage_artifacts_skips_gitignored(tmp_path):
     assert rels == ["pkg/kept.py"]
     assert g.diff("--cached", "--name-only").splitlines() == ["pkg/kept.py"]
     assert relmod._stage_artifacts(g, [ign]) == []
+
+
+def test_changelog_cutoff():
+    old,new = '2026-12-24','2026-12-25'
+    assert relmod._closed_since(dict(closed_at=new), old)
+    assert not relmod._closed_since(dict(closed_at=old, updated_at=new), old)
+    assert not relmod._closed_since(dict(pull_request=dict(merged_at=old), updated_at=new), old)
+    assert not relmod._closed_since(dict(pull_request=dict(merged_at=None), closed_at=new), old)

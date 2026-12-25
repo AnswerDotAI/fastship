@@ -46,6 +46,13 @@ def _gh_api(token: str, root: Path, owner: str = None, repo: str = None):
     return GhApi(owner, repo, token)
 
 
+def _closed_since(issue, since):
+    if "pull_request" in issue: date = issue["pull_request"].get("merged_at")
+    elif issue.get("state_reason") == "not_planned": return False
+    else: date = issue["closed_at"]
+    return date is not None and date > since
+
+
 def _issue_txt(issue):
     res = f"- {issue.title.strip()} ([#{issue.number}]({issue.html_url}))"
     if hasattr(issue, "pull_request"): res += f", thanks to [@{issue.user.login}]({issue.user.html_url})"
@@ -220,7 +227,7 @@ Run the full release workflow, individual changelog/PyPI/GitHub stages, or squas
 class Release:
     """Create `CHANGELOG.md` entries and GitHub releases for a `fastship` project.
 
-    Groups closed issues and pull requests under the fixed `breaking`, `enhancement`, and `bug` headings in `DEFAULT_LABEL_GROUPS`. Git operations use the project root without changing the working directory.
+    Groups closed issues and merged pull requests under the fixed `breaking`, `enhancement`, and `bug` headings in `DEFAULT_LABEL_GROUPS`. Git operations use the project root without changing the working directory.
     """
     def __init__(
         self,
@@ -238,7 +245,7 @@ class Release:
 
     async def _issues(self, label: str):
         its = await self.gh.issues.list_for_repo(state="closed", sort="created", since=self.commit_date, labels=label)
-        return [o for o in its if (pr.get("merged_at") if (pr := o.get("pull_request")) else o.get("state_reason") != "not_planned")]
+        return [o for o in its if _closed_since(o, self.commit_date)]
 
     async def _issue_groups(self): return await asyncio.gather(*map(self._issues, self.groups.keys()))
 
