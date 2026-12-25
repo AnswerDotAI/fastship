@@ -166,9 +166,12 @@ def test_run_py_mod_no_stdlib_shadow(tmp_path):
     (tmp_path/'pyproject.toml').write_text('[project]\nname = "shadowdemo"\nversion = "0.1.0"\n')
     pkg = tmp_path/'shadowdemo'
     pkg.mkdir()
-    (pkg/'__init__.py').write_text('')
+    init = pkg/'__init__.py'
+    init.write_text('from .mod import f\n')
     (pkg/'xml.py').write_text('raise RuntimeError("shadowed stdlib xml")\n')
     (pkg/'mod.py').write_text('"""Mod.\n\n```{python}\nimport importlib.machinery as im, sys\nfrom pathlib import Path\nassert str(Path(__file__).parent) not in sys.path\nassert im.PathFinder.find_spec("xml").origin != str(Path(__file__).with_name("xml.py"))\nassert f() == 1\n```\n"""\ndef f(): return 1\n')
+    ok, _, err = run_py_mod(init, mod_nm='shadowdemo')
+    assert ok, err
     ok, _, err = run_py_mod(pkg/'mod.py')
     assert ok, err
     (pkg/'nested').mkdir()

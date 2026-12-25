@@ -167,9 +167,9 @@ def nb2md(
 ):
     "Convert an in-memory `Notebook` directly to document Markdown without JSON serialization"
     fm = getattr(nb, 'frontmatter_', None)
-    nb.setdefault('metadata', {})
+    meta = nb.setdefault('metadata', {})
     unhome_atts(nb)
-    d = Dialog(name=name, meta=dict(nb.get('metadata', {}))).from_cells(nb.cells)
+    d = Dialog(name=name, meta=meta).from_cells(nb.cells)
     md = dlg2md(d, html1st=html1st)
     if fm: return f'---\n{yaml.safe_dump(fm, sort_keys=False, allow_unicode=True)}---\n\n' + md
     return md

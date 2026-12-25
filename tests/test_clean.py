@@ -103,6 +103,7 @@ def test_to_meta_ship_clean_and_clean_jupyter(tmp_path):
     assert kept.cells[0].source == '#| export\n1+1' and kept.cells[0].metadata == {}
 
     model = dict(type='notebook', content=nb2dict(new_nb(['#| export\n1+1'])))
+    model['content']['cells'][0]['outputs'] = ['junk']
     clean_jupyter(nb_p, model)
     assert ''.join(model['content']['cells'][0]['source']) == '1+1'
     assert model['content']['cells'][0]['metadata']['nbdev'] == dict(export='true')

@@ -58,6 +58,7 @@ def clean_nb(
     allowed_cell_metadata_keys:list=None, # Extra per-cell metadata keys to preserve
     clean_ids=True, # Remove `at 0x...` object memory addresses from text outputs?
     repair:bool=True, # Fix structural notebook problems first via `repair_nb`?
+    to_meta=None, # Directive names to move to cell metadata, as a list or a space-separated string
 ):
     """Clean `nb` in place by stripping volatile metadata, execution counts, and noisy output details.
 
@@ -76,6 +77,11 @@ def clean_nb(
     ```
     """
     if repair: repair_nb(nb)
+    names = to_meta.split() if isinstance(to_meta, str) else to_meta
+    if names:
+        nbo = dict2nb(nb)
+        for c in nbo.cells: c.directives_to_meta(names)
+        nb['cells'] = nb2dict(nbo)['cells']
     metadata_keys = {"kernelspec", "jupytext", "doc", "widgets", "nbdev"}
     if allowed_metadata_keys: metadata_keys.update(allowed_metadata_keys)
     cell_metadata_keys = {"nbdev"}
@@ -127,13 +133,8 @@ Set `to_meta = ["export"]` in `ship.toml` or under `[tool.fastship]` in `pyproje
 
 def _ship_clean(nb, cfg, clear_all=None, repair=True, to_meta=None):
     names = cfg.get("to_meta") if to_meta is None else to_meta
-    names = names.split() if isinstance(names, str) else list(names or ())
-    if names:
-        nbo = dict2nb(nb)
-        for c in nbo.cells: c.directives_to_meta(names)
-        nb['cells'] = nb2dict(nbo)['cells']
     clean_nb(nb, clear_all or cfg.clear_all, cfg.get("allowed_metadata_keys") or [],
-        cfg.get("allowed_cell_metadata_keys") or [], cfg.clean_ids, repair=repair)
+        cfg.get("allowed_cell_metadata_keys") or [], cfg.clean_ids, repair=repair, to_meta=names)
 
 @call_parse
 def ship_clean(

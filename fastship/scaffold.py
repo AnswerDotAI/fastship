@@ -41,14 +41,10 @@ _DEFAULT_DESCS = dict(python="A Python package", maturin="A PyO3 package", crate
 _CRATES_FIRST = "For the first release, publish manually with a token (`cargo publish`), then add this repo's `ci.yml` as a trusted publisher in the crate's crates.io settings. Later tags publish through CI without a token."
 
 
-def _slug(name: str, sep: str = "_", lower: bool = False) -> str:
-    s = re.sub(r"[^0-9A-Za-z]+", sep, name.lower() if lower else name).strip(sep) or "pkg"
-    return f"pkg{sep}{s}" if s[0].isdigit() else s
-
-
 def _names(name: str, package: str) -> tuple[str, str]:
-    dist = _slug(name, "-", lower=True)
-    return dist, package or _slug(dist)
+    dist = re.sub(r"[^0-9a-z]+", "-", name.lower()).strip("-") or "pkg"
+    if dist[0].isdigit(): dist = f"pkg-{dist}"
+    return dist, package or dist.replace("-", "_")
 
 
 def _authors_toml(proj_name: str) -> str:
@@ -69,8 +65,7 @@ def _scaffold(root: Path, files: dict, force: bool, *cmds: str) -> Path:
         shutil.rmtree(root)
     files = {"LICENSE": _read_asset("LICENSE"), ".gitignore": _template_gitignore(), **files}
     for name, text in files.items(): (root / name).mk_write(text)
-    if DOCS_WORKFLOW in files:
-        cmds = (*cmds, "ship-pages  # Run once after adding a GitHub remote")
+    if DOCS_WORKFLOW in files: cmds = (*cmds, "ship-pages  # Run once after adding a GitHub remote")
     print(f"Created {root}")
     print(f"Next:\n  cd {root}")
     for o in cmds: print(f"  {o}")
