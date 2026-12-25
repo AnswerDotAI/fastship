@@ -19,7 +19,7 @@ from fastcore.nbio import *
 from fastcore.pyparse import PySource, parse_py, patch_targets
 from fastcore.tools import replace_spans
 
-import ast
+import ast,tokenize
 
 from textwrap import TextWrapper
 from itertools import dropwhile,takewhile
@@ -129,13 +129,33 @@ def make(self:ModuleMaker, cells, all_cells=None, lib_path=None):
     write_if_changed(self.fname, buf.getvalue() + '\n')
 
 # %% #97226223
-_magics_pattern = re.compile(r'^\s*(%%|%).*\n?', re.MULTILINE)
+_ipy_line = re.compile(r'\s*(\w+\s*=\s*)?[%!]')
+_line_ends = {tokenize.NEWLINE, tokenize.NL, tokenize.INDENT, tokenize.DEDENT}
+
+def _at_line_start(code):
+    "Would a line following `code` begin a new logical line, outside any brackets or string?"
+    try: toks = list(tokenize.generate_tokens(io.StringIO(code+'_').readline))
+    except (SyntaxError, tokenize.TokenError): return False
+    end = (code.count('\n')+1, 0)
+    i = first(i for i,t in enumerate(toks) if t.start==end and t.string=='_')
+    return i is not None and (i==0 or toks[i-1].type in _line_ends)
+
+def _strip_magics(src):
+    "Remove the lines of `src` holding magics, leaving `%` lines that are part of Python code"
+    code,res,lines = '','',iter(src.splitlines(True))
+    for line in lines:
+        if not (_ipy_line.match(line) and _at_line_start(code)):
+            code,res = code+line,res+line
+            continue
+        # IPython syntax is left out of `code`, since it need not tokenize as Python
+        cmd = line
+        while line.rstrip().endswith('\\') and (line := next(lines, '')): cmd += line
+        if not cmd.lstrip().startswith('%'): res += cmd
+    return res
 
 def scrub_magics(cell):
     "Remove Jupyter magic lines (e.g. %%time, %matplotlib) from exported code cells"
-    if cell.cell_type != 'code': return
-    try: cell.source = _magics_pattern.sub('', cell.source)
-    except: pass
+    if cell.cell_type == 'code': cell.source = _strip_magics(cell.source)
 
 # %% #63c95e1e
 def _basic_export_nb2(fname, name, dest=None):
