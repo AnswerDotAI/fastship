@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.44
+
+### New Features
+
+- Export notebook app JavaScript and CSS with source references ([#88](https://github.com/AnswerDotAI/fastship/pull/88)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.43
 
 ### Bug Fixes
