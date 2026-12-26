@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.47
+
+### Bug Fixes
+
+- Honor project settings in documentation, migration and release workflows ([#99](https://github.com/AnswerDotAI/fastship/pull/99)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.46
 
 ### Bug Fixes
