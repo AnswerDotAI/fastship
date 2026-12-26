@@ -54,6 +54,7 @@ class Page:
         text:str,       # Its Markdown, frontmatter included
         meta:dict=None, # Frontmatter; read from `text`, through `snake_keys`, when not given
         nm:str=None,    # Output name without extension; derived from `output-file` or `rel` when not given
+        has_body:bool=None, # Whether a source has content before rendering; infer from Markdown when omitted
     ):
         if meta is None: meta = snake_keys(frontmatter(text)[0])
         if nm is None: nm = Path(out).stem if (out := meta.get('output_file')) else page_nm(rel)
@@ -67,7 +68,8 @@ class Page:
     @property
     def is_meta_index(self):
         "Is this a non-root directory `index` page containing only frontmatter metadata?"
-        return self.nm == 'index' and str(Path(self.rel).parent) != '.' and not frontmatter(self.text)[1].strip() and 'listing' not in self.meta
+        if self.nm != 'index' or str(Path(self.rel).parent)=='.' or 'listing' in self.meta: return False
+        return not (self.has_body if self.has_body is not None else frontmatter(self.text)[1].strip())
     @property
     def aliases(self): return L(self.meta.get('aliases') or [])
     def __repr__(self): return f'{self.rel} -> {self.dest}'
@@ -109,6 +111,10 @@ def source_files(
 
 def _is_script(p): return p.suffix=='.py' and len(p.suffixes)>=2
 
+def _nb_meta(nb):
+    meta, used = frontmatter_cells(nb)
+    return meta, any(i not in used and (c.source or '').strip() for i,c in enumerate(nb.cells))
+
 class SiteFiles:
     "A site's inputs, selected before executing notebooks and scripts."
     def __init__(self, root, exclude=None, scripts=True):
@@ -120,11 +126,10 @@ class SiteFiles:
             if p.suffix in ('.md','.qmd'): self.docs.append(Page(rel, _read_md(p)))
             elif p.suffix=='.ipynb':
                 nb = self.notebooks[rel] = read_nb(p)
-                meta, used = frontmatter_cells(nb)
-                body = any(i not in used and (c.source or '').strip() for i,c in enumerate(nb.cells))
-                self.docs.append(Page(rel, 'body' if body else '', meta=snake_keys(meta)))
+                meta, has_body = _nb_meta(nb)
+                self.docs.append(Page(rel, '', meta=snake_keys(meta), has_body=has_body))
         self.scripts = _script_sources(self.root, self.paths) if scripts else {}
-        self.pages = self.docs + L(Page(str(p), _script_header(p, src)+'body', nm=page_nm(p.with_suffix('')))
+        self.pages = self.docs + L(Page(str(p), _script_header(p, src), nm=page_nm(p.with_suffix('')), has_body=True)
             for p,src in self.scripts.items() if p.name.endswith(('.md.py','.qmd.py')))
 
 # %% #c98e2887
@@ -256,7 +261,7 @@ def _read_docs(src, nbproc, mdproc, execute, n_workers):
         elif rel in nbs: txt = _proc_nb(nbs[rel], nbproc)
         elif rel.endswith('.qmd'): txt = _exec_qmd(txt, execute, src.root/rel)
         if mdproc: txt = mdproc(txt, rel)
-        return pg if txt==pg.text else Page(rel, txt)
+        return Page(rel, txt) if rel in nbs or txt!=pg.text else pg
     return src.docs.map(_load)
 
 def scan(
