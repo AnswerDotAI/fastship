@@ -19,7 +19,7 @@ from fastcore.pyparse import parse_py_file
 from fastcore.script import call_parse
 from pyskills.core import _first_para, _mod_docstr, norm_docs, render_docs
 
-from .config import _index_mdoc, _parse_order, docs_base_url, get_config, page_nm, read_ship_cfg, ship_src_dir
+from .config import _index_mdoc, _parse_order, docs_base_url, get_config, page_nm, ship_src_dir
 from .pydocs import py_frontmatter
 
 __all__ = ['doc_meta', 'docs_tree', 'parse_skill', 'pkg_llms', 'project_llms', 'llms_cli']
@@ -154,11 +154,12 @@ def docs_tree(
 ) -> dict:
     "Resolve project docs into `{section: items | {desc?, items?, Sub: ...}}` from the single site reading order."
     from .site import SiteSource, discover_project_pages
-    src = SiteSource(root) if pages is None else None
-    ship = settings
-    if ship is None: ship = src.ship if src and src.work_dir == src.root else read_ship_cfg(root)[0]
-    if src:
-        ddir = Path(docs_dir).expanduser().resolve() if docs_dir else ship_src_dir(src.root, ship)
+    src = SiteSource(root) if pages is None or settings is None else None
+    ship = src.ship if settings is None else settings
+    if pages is None:
+        if docs_dir: ddir = Path(docs_dir).expanduser().resolve()
+        elif settings is not None and src.work_dir == src.root: ddir = ship_src_dir(src.root, ship)
+        else: ddir = src.docs
         if src.proj:
             pages, urls = discover_project_pages(src.proj, ddir, src.pkg, ship.get('exclude'), src.data, ship)
             mod_urls = ifnone(mod_urls, urls)
@@ -255,7 +256,7 @@ def project_llms(
         found, urls = discover_project_pages(cfg.root, ddir, pkg_path, set(L(ship.get('exclude'))), data, ship)
         pages, mod_urls = ifnone(pages, found), ifnone(mod_urls, urls)
     url = docs_base_url(cfg.root, data, ship) if base_url is None else base_url
-    return _page_llms(cfg.root, ddir, pkg_path, ship, pages, mod_urls, url, cfg.description)
+    return _page_llms(cfg.root, ddir, pkg_path, ship | dict(site_url=url, description=cfg.description), pages, mod_urls)
 
 
 def page_catalog(pkg_path, ship, pages, mod_urls):
@@ -265,12 +266,12 @@ def page_catalog(pkg_path, ship, pages, mod_urls):
     if tree or excl or ship.get('sidebar_links') is not None or ship.get('draft_mode'): return tree
 
 
-def _page_llms(r, ddir, pkg_path, ship, pages, mod_urls, url, description):
+def _page_llms(r, ddir, pkg_path, ship, pages, mod_urls):
     target = pkg_path or r
     tree = page_catalog(pkg_path, ship, pages, mod_urls)
-    kw = dict(base_url=url, mod_urls=mod_urls, docs=tree)
+    kw = dict(base_url=ship.get('site_url', ''), mod_urls=mod_urls, docs=tree)
     if not (target/'skill.py').is_file() and ddir and ddir.is_dir():
-        if intro := _index_mdoc(ddir / ship.get('readme_nb', 'index.ipynb')): kw |= dict(summary=description, body=intro)
+        if intro := _index_mdoc(ddir / ship.get('readme_nb', 'index.ipynb')): kw |= dict(summary=ship.get('description', ''), body=intro)
     txt, comps = pkg_llms(target, **kw)
     return ({'llms.txt': txt} if txt else {}) | comps, tree
 

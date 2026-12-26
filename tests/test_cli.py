@@ -4,11 +4,11 @@ from fastcore.test import expect_fail
 from fastcore.utils import working_directory
 from watchdog.events import FileModifiedEvent, FileMovedEvent, DirModifiedEvent, DirDeletedEvent
 from fastship.cli import ship_docs, ship_readme, _rebuild, preview_change, _watch_changes
-from fastcore.nbio import read_nb, write_nb
+from fastcore.nbio import mk_cell, new_nb, read_nb, write_nb
 from fastcore.pyparse import parse_py_file
 from fastship.config import SHIP_KEYS, read_ship_cfg, toml_set
 from fastship.export import ship_export
-from fastship.llms import project_llms
+from fastship.llms import docs_tree, project_llms
 from fastship.pages import Page, SiteFiles
 from fastship.scaffold import ship_new
 from fastship.pydocs import py_page_specs
@@ -120,8 +120,10 @@ def test_native_site_defaults(tmp_path):
     root = ship_new('cards', kind='crate', description=desc, gh_org='example', path=tmp_path)
     docs = root/'docs'
     docs.mkdir()
-    (docs/'index.md').write_text('# Rules')
-    site = Site.from_dir(docs)
+    write_nb(new_nb([mk_cell('#| export\n# Rules', 'markdown')]), docs/'index.ipynb')
+    (docs/'draft.md').write_text('---\ndraft: true\n---\n\nNot for publication')
+    site = Site.from_dir(docs, nbproc=False, draft_mode='unlinked')
+    assert 'draft.md' not in next(f.content for f in site.files if f.dest=='llms.txt')
     assert (site.settings.title, site.settings.description) == ('cards', desc)
     (root/'DEV.md').write_text('# Development')
     assert site.linker(site.pages[0])('DEV.md').startswith('https://github.com/example/cards/blob/')
@@ -131,7 +133,7 @@ def test_native_site_defaults(tmp_path):
 
 
 def test_py_page_placement_and_order(tmp_path):
-    (tmp_path/'pyproject.toml').write_text('[project]\nname = "demo"\nversion = "0.1.0"\n[tool.fastship]\napi-dir = ""\n')
+    (tmp_path/'pyproject.toml').write_text('[project]\nname = "demo"\nversion = "0.1.0"\n[tool.fastship]\napi-dir = ""\nllms-exclude = ["docments"]\n')
     ship, pkg = tmp_path/'ship', tmp_path/'demo'
     for p in (ship, pkg): p.mkdir()
     (ship/'03c_aio.md').write_text('# Async')
@@ -146,6 +148,7 @@ def test_py_page_placement_and_order(tmp_path):
     assert not unknown_keys(cfg, SITE_KEYS | SHIP_KEYS) and not any(unknown_keys(p.meta, PAGE_KEYS) for p in pages)
     top = [o.nm for o in Site(pages, **cfg).sections if hasattr(o, 'nm')]
     assert top == ['index', 'aio', 'diff', 'docments'] and not any(p.rel == 'api/index.md' for p in pages)
+    assert docs_tree(ship) == docs_tree(tmp_path) == docs_tree(ship, pages=pages, mod_urls=urls)
     (pkg/'diff.py').write_text('"""Text diffs."""\n# - dir:\n# - order: 3d\ndef f(): return 1\n')
     assert py_page_specs(tmp_path, pkg, docs_dir=ship, api_dir='api')[2]['demo.diff'] == 'diff.md'
     (ship/'03d_diff.md').write_text('# Existing')

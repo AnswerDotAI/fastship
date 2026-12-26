@@ -19,8 +19,8 @@ from pathlib import Path
 
 from fastcore.all import *  # Path, nested_idx, call_parse, CliError, write_if_changed, ...
 
-from .config import (DEFAULT_LABEL_GROUPS, branch as default_branch, find_project, get_config,
-    gh_url, git_cmd, is_maturin_project, pages_url, project_type, read_ship_cfg, toml_set, write_npm_version)
+from .config import (DEFAULT_LABEL_GROUPS, get_config,
+    gh_url, git_cmd, is_maturin_project, pages_url, project_type, toml_set, write_npm_version)
 from .ghpages import DOCS_WORKFLOW, docs_workflow, fastws_docs_install
 from .release import CHANGELOG_TMPL, _build_dist
 
@@ -45,14 +45,6 @@ def _names(name: str, package: str) -> tuple[str, str]:
     dist = re.sub(r"[^0-9a-z]+", "-", name.lower()).strip("-") or "pkg"
     if dist[0].isdigit(): dist = f"pkg-{dist}"
     return dist, package or dist.replace("-", "_")
-
-
-def _authors_toml(proj_name: str) -> str:
-    name, email = git_cmd("config --get user.name"), git_cmd("config --get user.email")
-    t = tomlkit.inline_table()
-    t["name"] = name or f"{proj_name} contributors"
-    if name and email: t["email"] = email
-    return t.as_string()
 
 
 def _read_asset(name: str) -> str: return importlib.resources.files("fastship").joinpath(*Path(name).parts).read_text(encoding="utf-8")
@@ -106,49 +98,38 @@ def _starter_nbs(proj: str, desc: str, site=False) -> dict[str, str]:
 
 def _pyproject(proj, pkg, desc, gh_org, nb, kind) -> str:
     url = gh_url(gh_org, proj)
-    tv = lambda v: tomlkit.item(v).as_string()
-    ship = {"wheel-only": True} if kind=="zig" else {}
-    if nb: ship.update({"lib-path": f"python/{pkg}" if kind=="maturin" else pkg, "to-meta": ["export"]})
-    fs = ["[tool.fastship]\n" + "\n".join(f"{k} = {tv(v)}" for k, v in ship.items())] if ship else []
-    ep = f'[project.entry-points.fastship]\n{pkg} = "{pkg}._modidx:d"'
-    deps = []
+    name, email = git_cmd("config --get user.name"), git_cmd("config --get user.email")
+    author = dict(name=name or f"{proj} contributors")
+    if name and email: author["email"] = email
+    project = dict(name=proj, description=desc, readme="README.md", authors=[author], dependencies=[])
+    project["requires-python"] = ">=3.11"
+    project["entry-points"] = dict(fastship={pkg: f"{pkg}._modidx:d"})
+    project["urls"] = dict(Homepage=url, Documentation=pages_url(gh_org, proj), Repository=url, Issues=f"{url}/issues")
+    tool = {}
     if kind=="maturin":
         requires,backend = [_MATURIN_REQ, _FASTWS_REQ],"fastws.build_backend"
-        version,license = 'dynamic = ["version"]', f'{{text = "{_LICENSE}"}}'
-        classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: Implementation :: CPython"]
+        project.update(dynamic=["version"], license=dict(text=_LICENSE),
+            classifiers=["Programming Language :: Rust", "Programming Language :: Python :: Implementation :: CPython"])
         extras = dict(test=[_FASTWS_REQ, "pytest"], dev=["fastship", _MATURIN_REQ, f"{proj}[test]"])
-        tool = [f'[tool.maturin]\nmanifest-path = "py/Cargo.toml"\npython-source = "python"\nmodule-name = "{pkg}._core"',
-            '[tool.uv]\ncache-keys = [{ file = "pyproject.toml" }, { file = "Cargo.toml" }, { file = "py/Cargo.toml" }]',
-            '[tool.pytest.ini_options]\ntestpaths = ["tests"]']
+        tool["maturin"] = {"manifest-path": "py/Cargo.toml", "python-source": "python", "module-name": f"{pkg}._core"}
+        tool["uv"] = {"cache-keys": [dict(file=p) for p in ("pyproject.toml", "Cargo.toml", "py/Cargo.toml")]}
+        tool["pytest"] = dict(ini_options=dict(testpaths=["tests"]))
     else:
         requires,backend = [_SETUPTOOLS_REQ],"setuptools.build_meta"
-        version,license = f'version = "{_NEW_VERSION}"',tv(_LICENSE)
-        classifiers = _PY_CLASSIFIERS
+        project.update(version=_NEW_VERSION, license=_LICENSE, classifiers=_PY_CLASSIFIERS)
         extras = dict(dev=["fastship"])
-        tool = [f'[tool.setuptools.packages.find]\ninclude = ["{pkg}"]']
+        tool["setuptools"] = dict(packages=dict(find=dict(include=[pkg])))
         if kind=="zig":
             requires.append(_ZIG_REQ)
-            deps.append("cffi")
+            project["dependencies"].append("cffi")
             extras["dev"] += ["cibuildwheel~=3.4", _ZIG_REQ, "pytest"]
-            tool += [f'[tool.setuptools.package-data]\n{pkg} = ["_lib/*"]',
-                '[tool.cibuildwheel]\nbuild = "cp311-*"\nskip = "*-musllinux_* *-win32"\ntest-requires = "pytest"\ntest-command = "pytest {project}/tests"',
-                '[tool.cibuildwheel.macos]\nenvironment = { MACOSX_DEPLOYMENT_TARGET = "13.0" }']
-    return "\n\n".join([
-        f"[build-system]\nrequires = {tv(requires)}\nbuild-backend = {tv(backend)}",
-        f"""[project]
-name = {tv(proj)}
-{version}
-description = {tv(desc)}
-readme = "README.md"
-requires-python = ">=3.11"
-license = {license}
-authors = [{_authors_toml(proj)}]
-classifiers = {tv(classifiers)}
-dependencies = {tv(deps)}""",
-        "[project.optional-dependencies]\n" + "\n".join(f"{k} = {tv(v)}" for k, v in extras.items()),
-        f'[project.urls]\nHomepage = {tv(url)}\nDocumentation = {tv(pages_url(gh_org, proj))}\nRepository = {tv(url)}\nIssues = {tv(f"{url}/issues")}',
-        ep, *fs, *tool,
-    ]) + "\n"
+            tool["setuptools"]["package-data"] = {pkg: ["_lib/*"]}
+            tool["cibuildwheel"] = {"build":"cp311-*", "skip":"*-musllinux_* *-win32", "test-requires":"pytest",
+                "test-command":"pytest {project}/tests", "macos":dict(environment=dict(MACOSX_DEPLOYMENT_TARGET="13.0"))}
+            tool["fastship"] = {"wheel-only":True}
+    if nb: tool.setdefault("fastship", {}).update({"lib-path":f"python/{pkg}" if kind=="maturin" else pkg, "to-meta":["export"]})
+    project["optional-dependencies"] = extras
+    return dumps_toml({"build-system":{"requires":requires, "build-backend":backend}, "project":project, "tool":tool})
 
 
 def _cargo_package(proj: str, desc: str, gh_org: str, inherit: bool = False) -> str:
@@ -533,60 +514,60 @@ def ship_new(
     return _scaffold(target, files, force, *commands, test)
 
 
+def _set_ship(cfg, items, replace=True):
+    path = cfg.config_file
+    toml_set(path, "tool.fastship" if path==cfg.pyproject else "", items, replace=replace)
+    print(f"Updated {path}")
+
 @call_parse
 def ship_rs_init(
-    branch: str = None, # Release branch for `[tool.fastship]` (defaults to existing or default branch)
-    force: bool = False, # Overwrite existing `[tool.fastship]` keys
+    branch: str = None, # Release branch (defaults to existing or default branch)
+    force: bool = False, # Overwrite existing Fastship settings
 ):
     """Configure an existing maturin/PyO3 project's `pyproject.toml` for `fastship` without modifying application source files.
 
-    Removes any static `[project].version`, adds `"version"` to `[project].dynamic`, adds `[project.optional-dependencies].dev` when absent, sets `[tool.fastship].branch`, and prints the lines to add manually if you want runtime `__version__` exposed from Cargo.
+    Removes any static `[project].version`, adds `"version"` to `[project].dynamic`, adds `[project.optional-dependencies].dev` when absent, sets `branch` in the project's Fastship config, and prints the lines to add manually if you want runtime `__version__` exposed from Cargo.
     """
     from fastcore.project import find_pyproject
-    pyproj = find_pyproject()
-    root, data = pyproj.parent, pyproj.read_toml()
-    if not is_maturin_project(data): raise CliError(f"{pyproj} does not look like a maturin project")
-    if not (root / "Cargo.toml").exists(): raise CliError(f"Missing {root / 'Cargo.toml'}")
+    cfg = get_config(find_pyproject())
+    pyproj = cfg.pyproject
+    if not is_maturin_project(cfg.data): raise CliError(f"{pyproj} does not look like a maturin project")
+    if not (cfg.root / "Cargo.toml").exists(): raise CliError(f"Missing {cfg.root / 'Cargo.toml'}")
     _ensure_project_dynamic_version(pyproj)
     toml_set(pyproj, "project.optional-dependencies", dict(dev=_RS_DEV_DEPS), replace=False)
-    ship, _ = read_ship_cfg(root, data)
-    toml_set(pyproj, "tool.fastship", dict(branch=branch or default_branch(ship, path=root)), replace=force)
-    print(f"Updated {pyproj}")
+    _set_ship(cfg, dict(branch=branch or cfg.branch), replace=force)
     print('To expose Cargo version at runtime, add in your PyO3 module:\n  m.add("__version__", env!("CARGO_PKG_VERSION"))?;\nAnd re-export `__version__` from your Python package `__init__.py` if wrapped.')
 
 
 @call_parse
 def ship_npm_init(
-    branch: str = None, # Release branch for `[tool.fastship]` (defaults to existing or default branch)
+    branch: str = None, # Release branch (defaults to existing or default branch)
     force: bool = False, # Overwrite an existing `.github/workflows/ci.yml`
 ) -> Path: # Path to the generated `.github/workflows/ci.yml`
     """Configure an existing Python+npm or npm-only project for tag-triggered OIDC releases via GitHub Actions.
 
-    Writes `.github/workflows/ci.yml` (running `npm run build` when defined, `uv build --clear` for Python+npm, and publishing on `v*` tags). For Python+npm projects, syncs `package.json`'s version to Python's version, sets `[tool.fastship] release = "tag"`, and adds `"package.json"` to `version-files`.
+    Writes `.github/workflows/ci.yml` (running `npm run build` when defined, `uv build --clear` for Python+npm, and publishing on `v*` tags). For Python+npm projects, syncs `package.json`'s version to Python's version, sets `release = "tag"` in the project's Fastship config, and adds `"package.json"` to `version-files`.
     """
-    ftype, marker = find_project()
-    root = marker.parent
+    cfg = get_config()
+    root = cfg.root
     pkg_json = root / "package.json"
     if not pkg_json.exists(): raise CliError(f"Missing {pkg_json}")
     pkg = pkg_json.read_json()
     if not pkg.get("name") or not pkg.get("version"): raise CliError(f"{pkg_json} must define name and version")
     wf = root / ".github" / "workflows" / "ci.yml"
     if wf.exists() and not force: raise CliError(f"{wf} already exists (use --force to overwrite)")
-    is_py = ftype == "py"
+    is_py = cfg.pyproject is not None
     if is_py:
-        data = marker.read_toml()
-        kind = project_type(root, data)
-        if kind != "python": raise CliError(f"{marker} is a {kind} project; ship-npm-init supports Python+npm and npm-only projects")
-        cfg = get_config(root)
-        if cfg.gh_only: raise CliError(f"{marker} has no Python package to publish")
-        if pkg["version"] != cfg.version:
-            write_npm_version(pkg_json, cfg.version)
-            print(f"Synced {pkg_json} version: {pkg['version']} -> {cfg.version}")
-        ship, _ = read_ship_cfg(root, data)
-        vf = list(ship.get("version_files") or [])
-        if "package.json" not in vf: vf.append("package.json")
-        toml_set(marker, "tool.fastship", {"branch": branch or default_branch(ship, path=root), "release": "tag", "version-files": vf}, replace=True)
-        print(f"Updated {marker}")
+        kind = project_type(root, cfg.data)
+        if kind != "python": raise CliError(f"{cfg.pyproject} is a {kind} project; ship-npm-init supports Python+npm and npm-only projects")
+        if cfg.gh_only: raise CliError(f"{cfg.pyproject} has no Python package to publish")
+        version = cfg.version
+        if pkg["version"] != version:
+            write_npm_version(pkg_json, version)
+            print(f"Synced {pkg_json} version: {pkg['version']} -> {version}")
+        vf = cfg.ship.get("version_files") or []
+        if pkg_json not in cfg.version_files: vf = [*vf, "package.json"]
+        _set_ship(cfg, {"branch":branch or cfg.branch, "release":"tag", "version-files":vf})
     has_build = bool((pkg.get("scripts") or {}).get("build"))
     has_deps = bool(pkg.get("dependencies") or pkg.get("devDependencies"))
     wf.mk_write(_template_npm_workflow(py=is_py, has_build=has_build, has_deps=has_deps))

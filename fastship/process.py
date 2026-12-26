@@ -18,17 +18,18 @@ from fastcore.script import *
 from fastcore.imports import *
 
 # %% #7c81f109
+def _prepare_directives(nb):
+    for cell in nb.cells: cell.directives_ = cell.directives
+    defaults = {k:v for k,v in _meta_directives(nb.get('metadata')).items() if not any(k in c.directives_ for c in nb.cells)}
+    if defaults and (fc := first(c for c in nb.cells if c.cell_type=='code')) is not None: fc.directives_ = defaults | fc.directives_
+
 # chkstyle: ignore
 class NBProcessor:
     "Process cells and fastship/nbdev directives in a notebook"
     def __init__(self, path=None, procs=None, nb=None, debug=False, rm_directives=True, process=False):
         self.nb = read_nb(path) if nb is None else nb
         self.lang = nb_lang(self.nb)
-        for cell in self.nb.cells: cell.directives_ = cell.directives
-        nbdirs = {k:v for k,v in _meta_directives(self.nb.get('metadata')).items() if not any(k in c.directives_ for c in self.nb.cells)}
-        if nbdirs:
-            fc = first(c for c in self.nb.cells if c.cell_type=='code')
-            if fc is not None: fc.directives_ = nbdirs | fc.directives_
+        _prepare_directives(self.nb)
         if rm_directives:
             for cell in self.nb.cells: cell.remove_directives()
         self.procs = _mk_procs(procs, nb=self.nb)

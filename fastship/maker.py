@@ -42,12 +42,9 @@ def _val_or_id(it): return [getattr(o, 'value', getattr(o, 'id', None)) for o in
 def make_all(self:ModuleMaker, cells):
     "Create `__all__` with all exports in `cells`"
     if cells is None: return ''
-    trees = L(cells).map(NbCell.parsed_).concat()
-    m = parse_py(ast.Module(body=list(trees), type_ignores=[]))
-    # include anything mentioned in "_all_", even if otherwise private
-    # NB: "_all_" can include strings (names), or symbols, so we look for "id" or "value"
-    all_vals = [v for o in trees if isinstance(o, (ast.Assign, ast.AnnAssign, ast.AugAssign))
-        and getattr(o.targets[0] if isinstance(o, ast.Assign) else o.target, 'id', None)=='_all_' for v in _val_or_id(o)]
+    m = parse_py(ast.Module(body=concat(map(NbCell.parsed_, cells)), type_ignores=[]))
+    # Include names and symbols from every _all_ declaration, even for private exports.
+    all_vals = [v for n,ts in m.assignments() if getattr(ts[0], 'id', None)=='_all_' for v in _val_or_id(n)]
     syms = [d.name for d in m.defs if d.is_public and not patch_targets(d)]
     assigns = [nm for nm in m.assigns if not nm.startswith('_')]
     return L(assigns + syms + all_vals).unique()

@@ -130,7 +130,7 @@ def python_block(
     run_default=True  # Execute unless the block overrides this with eval?
 ):
     "Render a Python fence, executing hidden setup blocks before suppressing their output. Leave other fences untouched."
-    if node.get('lang') != '{python}': return None
+    if node.get('info') != '{python}': return None
     c,dirs = _prepared(node['text'], meta)
     outs = []
     if run_code and (dirs['eval']!='false' if 'eval' in dirs else run_default):
@@ -309,7 +309,7 @@ def _unlisted_tabsets(frag):
 def to_html(self:Doc, link=None, **kwargs):
     "Render HTML with an optional link-rewriting callable; pass `kwargs` to `mdhtml2html`"
     frag = _unlisted_tabsets(relink(self.frag, link) if link else self.frag)
-    html = mdhtml2html(frag, toc=True, **kwargs)
+    html = mdhtml2html(str(frag), toc=True, **kwargs)
     toc, sep, body = html.partition('</nav>') if html.startswith('<nav') else ('', '', html)
     return Rendered(_margin_groups(body), toc+sep, self.warnings+list(html.warnings))
 

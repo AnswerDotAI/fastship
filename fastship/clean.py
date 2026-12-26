@@ -81,7 +81,7 @@ def clean_nb(
     if names:
         nbo = dict2nb(nb)
         for c in nbo.cells: c.directives_to_meta(names)
-        nb['cells'] = nb2dict(nbo)['cells']
+        nb['cells'] = nb2dict(nbo.cells, k='cells')
     metadata_keys = {"kernelspec", "jupytext", "doc", "widgets", "nbdev"}
     if allowed_metadata_keys: metadata_keys.update(allowed_metadata_keys)
     cell_metadata_keys = {"nbdev"}
