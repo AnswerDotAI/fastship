@@ -119,7 +119,7 @@ def test_static_version(tmp_path):
     pkg = tmp_path/'demo'
     pkg.mkdir()
     init, manifest = pkg/'__init__.py', tmp_path/'pyproject.toml'
-    init.write_text('"""Demo."""\n__version__ = "1.2.3.post0"\nfrom .core import f\n')
+    init.write_text('"""Demo.\u2028Versioned."""\n__version__ = "1.2.3.post0"\nfrom .core import f\n')
     manifest.write_text('''[build-system]
 build-backend = "setuptools.build_meta"
 
@@ -138,4 +138,4 @@ include = ["demo"]
     assert data['project']==dict(name='demo', version='1.2.3.post0')
     assert data['tool']['setuptools']==dict(packages=dict(find=dict(include=['demo'])))
     assert 'name = "demo"  # keep this' in manifest.read_text()
-    assert init.read_text()=='"""Demo."""\nfrom .core import f\n'
+    assert init.read_text()=='"""Demo.\u2028Versioned."""\nfrom .core import f\n'

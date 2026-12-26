@@ -20,7 +20,7 @@ from fastcore.script import call_parse
 from pyskills.core import _first_para, _mod_docstr, norm_docs, render_docs
 
 from .config import _index_mdoc, _parse_order, docs_base_url, get_config, page_nm, read_ship_cfg, ship_src_dir
-from .pydocs import _py_frontmatter
+from .pydocs import py_frontmatter
 
 __all__ = ['doc_meta', 'docs_tree', 'parse_skill', 'pkg_llms', 'project_llms', 'llms_cli']
 
@@ -53,15 +53,13 @@ def doc_meta(
     p = Path(path)
     if p.suffix == '.py':
         m = parse_py_file(p, safe=True)
-        meta = _py_frontmatter(m.source, m.node) if m and m.source else {}
+        meta = py_frontmatter(m)
         if 'description' not in meta and m and m.doc: meta['description'] = _first_para(m.doc)
         return _meta_tuple(meta, p.stem, bool(m))
     if p.suffix == '.ipynb':
-        from .frontmatter import extract_nb_frontmatter
-        nb = read_nb(p)
-        meta = extract_nb_frontmatter(nb, strip=True)
-        hb = 'listing' in meta or any((c.get('source') or '').strip() for c in nb.cells)
-        return _meta_tuple(meta, _stem_title(p), hb)
+        from .pages import _nb_meta
+        meta, has_body = _nb_meta(read_nb(p))
+        return _meta_tuple(meta, _stem_title(p), has_body or 'listing' in meta)
     return _md_meta(p.read_text(encoding='utf-8'), _stem_title(p))
 
 

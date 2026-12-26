@@ -31,7 +31,6 @@ from collections.abc import Callable
 import ast, importlib, json, re, shlex, sys, subprocess, tomllib
 import tomlkit
 from dataclasses import dataclass, field
-from itertools import dropwhile
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -325,9 +324,9 @@ def _static_version(cfg):
     src = cfg.init_file.read_text(encoding='utf-8')
     mod = parse_py(src)
     node, version = mod.assigns.get('__version__'), mod.literals.get('__version__')
-    lines = src.splitlines(keepends=True)
+    lines = mod.src.lines
     if not (isinstance(version, str) and isinstance(node, ast.Assign) and len(node.targets)==1
-        and lines[node.lineno-1].strip()==ast.get_source_segment(src, node)):
+        and lines[node.lineno-1].strip()==src[slice(*mod.src.span(node))]):
         raise CliError(f'Expected a standalone __version__ string assignment in {cfg.init_file}')
     del lines[node.lineno-1]
     doc = tomlkit.parse(cfg.pyproject.read_text(encoding='utf-8'))
@@ -657,7 +656,7 @@ def _index_mdoc(idx) -> str:
     if not nb: return ""
     def section(c):
         if not {"export", "exportd"}.intersection(c.directives): return
-        body = "\n".join(dropwhile(lambda s:s.startswith("#|"), c.source.splitlines())).strip()
+        body = c.source_without_directives().strip()
         if body: return body if c.cell_type == "markdown" else fenced(body, "python")
     return "\n\n".join(filter(None, map(section, nb.cells)))
 
@@ -670,7 +669,7 @@ def _doc_literal(text):
 def _set_init_mdoc(txt: str, intro: str, desc: str) -> str | None:
     if not intro: return None
     m = parse_py(txt)
-    rest = "".join(txt.splitlines(keepends=True)[m.doc_node.end_lineno:]) if m.doc_node else txt
+    rest = txt[m.src.offsets[m.doc_end_lineno]:]
     mdoc = "\n\n".join(filter(None, [desc, intro]))
     res = _doc_literal(mdoc) + '\n'
     return res + "\n" + rest.lstrip("\n") if rest.strip() else res
@@ -687,9 +686,9 @@ def update_init_mdoc(path: str | Path = None, desc: str = None):
         mk_cell("#| exportd\nprint(1)"), mk_cell("Untagged prose.", "markdown")])
     intro = _index_mdoc(idx)
     assert intro == "Intro para.\n\nMeta intro.\n\n```python\nprint(1)\n```"
-    s = _set_init_mdoc('__version__ = "1.0"\n', intro, "Test pkg")
-    assert s == f'"""Test pkg\n\n{intro}"""\n\n__version__ = "1.0"\n'
-    assert _set_init_mdoc(s, "Updated.", "Test pkg") == '"""Test pkg\n\nUpdated."""\n\n__version__ = "1.0"\n'
+    s = _set_init_mdoc('__version__ = "1.0"\n', intro, "Test\u2028pkg")
+    assert s == f'"""Test\u2028pkg\n\n{intro}"""\n\n__version__ = "1.0"\n'
+    assert _set_init_mdoc('("Doc.\u2028More."\n)\n__version__ = "1.0"\n', "Updated.", "Test pkg") == '"""Test pkg\n\nUpdated."""\n\n__version__ = "1.0"\n'
     assert _set_init_mdoc('"""Hand written."""\n\n__version__ = "1.0"\n', "", "Test pkg") is None
     for text in ('print("""hello""")', 'Use "done"', r'Print \n', 'Line break\\'):
         assert parse_py(_set_init_mdoc("", text, "")).doc == text
