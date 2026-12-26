@@ -194,20 +194,16 @@ class ShipConfig:
     def gh_only(self) -> bool:
         "Return `True` when this project has no Python package and releases on GitHub only."
         return self.pkg is None
+    _resolved = ('lib_name', 'title', 'description', 'keywords', 'min_python', 'author', 'author_email', 'git_url', 'doc_url',
+        'user', 'repo', 'doc_host', 'doc_baseurl', 'branch', 'lib_path', 'ship_path', 'output')
+
     @property
     def d(self) -> dict:
-        return {**SHIP_DEFAULTS, **self.ship, "lib_name": self.lib_name, "title": self.title,
-            "description": self.description, "keywords": self.keywords, "min_python": self.min_python,
-            "author": self.author, "author_email": self.author_email, "git_url": self.git_url, "doc_url": self.doc_url,
-            "user": self.user, "repo": self.repo, "doc_host": self.doc_host, "doc_baseurl": self.doc_baseurl,
-            "branch": self.branch, "lib_path": self.lib_path, "ship_path": self.ship_path, "output": self.output}
+        return SHIP_DEFAULTS | self.ship | {k:getattr(self, k) for k in self._resolved}
 
     def get(self, k: str, default=None):
-        if k in ("lib_path", "ship_path", "output"): return getattr(self, k)
-        if k in self.ship: return self.ship[k]
-        if k in SHIP_DEFAULTS: return SHIP_DEFAULTS[k]
-        if k in self.__dataclass_fields__: return getattr(self, k)
-        return default
+        try: return self[k]
+        except KeyError: return default
 
     def path(self, k: str, default=None) -> Path | None:
         v = self.get(k, default)
@@ -215,14 +211,15 @@ class ShipConfig:
         return v if isinstance(v, Path) else (self.root / v).resolve()
 
     def __getitem__(self, k: str):
-        if k in ("lib_path", "ship_path", "output") or k in self.__dataclass_fields__ or k in self.ship or k in SHIP_DEFAULTS:
-            return self.get(k)
+        if k in self._resolved: return getattr(self, k)
+        if k in self.ship: return self.ship[k]
+        if k in SHIP_DEFAULTS: return SHIP_DEFAULTS[k]
+        if k in self.__dataclass_fields__: return getattr(self, k)
         raise KeyError(k)
 
     def __getattr__(self, k: str):
-        if k in self.ship: return self.ship[k]
-        if k in SHIP_DEFAULTS: return SHIP_DEFAULTS[k]
-        raise AttributeError(k)
+        try: return self[k]
+        except KeyError: raise AttributeError(k) from None
 
 
 def _manifest_project(root, data):
@@ -389,10 +386,8 @@ def find_project(start: Path | None = None) -> tuple[Literal["py", "npm", "crate
 
     Checks `pyproject.toml` (`"py"`), `package.json` (`"npm"`), `Cargo.toml` (`"crate"`), and `ship.toml` (`"site"`). When multiple markers live in the same directory, priority follows that order.
     """
-    hits = [(d, f) for f in _MARKER_TYPES if (d := find_file_parents(f, start))]
-    if not hits: raise FileNotFoundError(f"Could not find {' or '.join(_MARKER_TYPES)}")
-    d, f = max(hits, key=lambda x: len(x[0].parts))
-    return _MARKER_TYPES[f], (d / f).resolve()
+    if f := find_file_parents(_MARKER_TYPES.keys(), start, as_file=True): return _MARKER_TYPES[f.name], f.resolve()
+    raise FileNotFoundError(f"Could not find {' or '.join(_MARKER_TYPES)}")
 
 
 def project_type(root: Path, data: dict) -> Literal["rust", "zig", "python"]:
@@ -574,15 +569,14 @@ def project_defaults(
 
 def toml_set(
     p: Path, # Path to the TOML file to update in place
-    section: str, # Dotted table name (e.g. `"tool.fastship"` or `"project.urls"`)
+    section: str, # Empty for root keys, otherwise a dotted table name (e.g. `"tool.fastship"` or `"project.urls"`)
     items: dict, # Key/value pairs to write into `[section]`
     replace: bool = True, # Overwrite keys that already exist (matched case-insensitively)
 ):
     "Write `items` into dotted `[section]` of TOML file `p`, preserving comments and formatting."
     doc = tomlkit.parse(p.read_text(encoding="utf-8"))
-    parts, tbl = section.split("."), doc
-    for k in parts[:-1]: tbl = tbl.setdefault(k, tomlkit.table(is_super_table=True))
-    tbl = tbl.setdefault(parts[-1], tomlkit.table())
+    parts, tbl = section.split(".") if section else [], doc
+    for i,k in enumerate(parts): tbl = tbl.setdefault(k, tomlkit.table(is_super_table=i<len(parts)-1))
     existing = {k.lower(): k for k in tbl}
     for k, v in items.items():
         if k.lower() in existing:

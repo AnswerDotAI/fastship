@@ -250,15 +250,14 @@ def qmd2md(
 
 # %% #a8e554d0
 def _read_docs(src, nbproc, mdproc, execute, n_workers):
-    nbs, nb_mds = src.notebooks, {}
+    nbs, nb_mds = src.notebooks, None
     if n_workers>1 and len(nbs)>1 and nbproc is not None:
         mds = parallel(_proc_nb, nbs.values(), nbproc=nbproc, n_workers=min(n_workers, len(nbs)),
-            method='spawn' if sys.platform in ('win32', 'darwin') else 'forkserver', progress=False)
+            method='spawn' if sys.platform in ('win32', 'darwin') else 'forkserver')
         nb_mds = dict(zip(nbs, mds))
     def _load(pg):
         rel,txt = pg.rel,pg.text
-        if rel in nb_mds: txt = nb_mds[rel]
-        elif rel in nbs: txt = _proc_nb(nbs[rel], nbproc)
+        if rel in nbs: txt = _proc_nb(nbs[rel], nbproc) if nb_mds is None else nb_mds[rel]
         elif rel.endswith('.qmd'): txt = _exec_qmd(txt, execute, src.root/rel)
         if mdproc: txt = mdproc(txt, rel)
         return Page(rel, txt) if rel in nbs or txt!=pg.text else pg

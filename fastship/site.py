@@ -413,8 +413,7 @@ def read(src:SiteSource, cls=Site, nbproc=None, mdproc=None, scripts=True, n_wor
         _synth_proj_pages(src.proj, src.root, pages, settings, md=md)
         have = {f.dest for f in files} | set(inputs.paths)
         if 'llms.txt' not in have:
-            llms_files, _ = _page_llms(src.proj, src.docs, src.pkg, src.ship, pages, mod_urls,
-                settings.get('site_url', ''), src.defaults.get('description', ''))
+            llms_files, _ = _page_llms(src.proj, src.docs, src.pkg, settings, pages, mod_urls)
             files += [GeneratedFile(nm, nm, body) for nm, body in llms_files.items() if nm not in have]
     site = cls(pages, root=inputs, files=files, **settings)
     if src.proj: site._proj, site._inputs, site._repo_root, site._repo_blob = src.proj, (src.pkg,), src.proj, src.repo_blob

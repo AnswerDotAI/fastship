@@ -58,7 +58,8 @@ def py_frontmatter(
 
 def py_fences(
     txt: str, # Markdown or docstring text to scan
-) -> list[tuple[str, int]]: # `(code, line_offset)` pairs for each top-level `{python}` fence (`line_offset` is 0-based body start in `txt`)
+    nested: bool = False, # Include fences inside lists, block quotes and other containers?
+) -> list[tuple[str, int]]: # `(code, line_offset)` pairs for each `{python}` fence (`line_offset` is 0-based body start in `txt`)
     r"""Extract executable `{python}` fenced code blocks and their 0-based body line offsets from Markdown `txt`.
 
     ```{python}
@@ -67,7 +68,7 @@ def py_fences(
     ```
     """
     return [(b['text'].removesuffix('\n'), b['fence_start']+1)
-        for b in blocks(txt) if b['type']=='code_block' and _RE_PY_FENCE.match(b.get('info',''))]
+        for b in blocks(txt, nested=nested) if b['type']=='code_block' and _RE_PY_FENCE.match(b.get('info',''))]
 
 
 def clean_doc_md(
@@ -330,8 +331,7 @@ def py_page_specs(
     skip = covered.keys() | (skills - {pkg_name})
     specs = [s for nm,(py,m) in sources.items() if nm not in skip and (s := _module_spec(nm, py, m, pkg_name, api_dir, existing, excl))]
     specs.sort(key=lambda s: (_order_tuple(s[2].meta.get('order'), float('inf')), s[0]))
-    destinations = {m: (page.dest, py) for m,py,page in specs}
-    destinations.update({m:(page.dest, sources[m][0]) for m,page in covered.items()})
-    mod_pages = {m: (Path(rel).as_posix(), py.relative_to(root).as_posix()) for m,(rel,py) in destinations.items()}
-    urls = {m: Path(rel).with_suffix('.md').as_posix() for m,(rel,_) in destinations.items()}
+    modules = {m:page for m,_,page in specs} | covered
+    mod_pages = {m:(Path(page.dest).as_posix(), sources[m][0].relative_to(root).as_posix()) for m,page in modules.items()}
+    urls = {m:Path(rel).with_suffix('.md').as_posix() for m,(rel,_) in mod_pages.items()}
     return specs, mod_pages, urls

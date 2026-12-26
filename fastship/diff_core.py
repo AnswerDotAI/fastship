@@ -7,8 +7,8 @@ __all__ = ['MAXLEN', 'truncate', 'render_line', 'render_source_diff', 'render_fi
 
 MAXLEN = 180 # Most visible characters per displayed line; 0 means unlimited
 _dcolors = {'## …':'\x1b[34m', '# ':'\x1b[1;7m', '#':'\x1b[1m', '-':'\x1b[31m', '+':'\x1b[32m', '@':'\x1b[36m'}
-_wcolors = {'-':'\x1b[31;9m', '+':'\x1b[32m'}
-_wmarks = {'-':('[-','-]'), '+':('{+','+}')}
+_wcolors = {' ':('',''), '-':('\x1b[31;9m','\x1b[0m'), '+':('\x1b[32m','\x1b[0m')}
+_wmarks = {' ':('',''), '-':('[-','-]'), '+':('{+','+}')}
 
 
 def truncate(s, maxlen):
@@ -30,7 +30,7 @@ def render_line(
 
 def _render_spans(spans, maxlen, color):
     if spans[-1][1]=='\n': spans = spans[:-1]  # The missing-newline notice follows the diff.
-    def wrappers(k): return 0 if color or k==' ' else sum(map(len, _wmarks[k]))
+    def wrappers(k): return 0 if color else sum(map(len, _wmarks[k]))
     def width(group): return sum(len(t) + wrappers(k) for k,t in group)
     total = sum(len(t) for _,t in spans)
     full = width(spans)
@@ -55,9 +55,8 @@ def _render_spans(spans, maxlen, color):
         t = t[:room]
         room -= len(t)
         end += len(t)
-        if k==' ': parts.append(t)
-        elif color: parts.append(f'{_wcolors[k]}{t}\x1b[0m')
-        else: parts.append(_wmarks[k][0]+t+_wmarks[k][1])
+        left,right = (_wcolors if color else _wmarks)[k]
+        parts.append(left+t+right)
     if end<total: parts.append(f'…[{total-end}]')
     return ''.join(parts)
 

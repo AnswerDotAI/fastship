@@ -42,14 +42,18 @@ __all__ = ['repl_qmd_links', 'repl_html_md_links', 'repl_content_visible', 'repl
 
 "## Source conversion"
 
-def _qmd_repls(src, path, moves):
-    "Old and new spellings of each moved document, as seen from `src`."
+def _qmd_replacer(src, path, moves):
+    "Build the link rewriter once for all Markdown cells in `src`."
     def _rel(p, start): return os.path.relpath(p, start).replace(os.sep, '/')
     res = {}
     for old,new in moves.items():
         res[_rel(old, path)] = _rel(new, path)
         res[_rel(old, src.parent)] = _rel(new, src.parent)
-    return sorted(res.items(), key=lambda o: len(o[0]), reverse=True)
+    changes = sorted(res.items(), key=lambda o: len(o[0]), reverse=True)
+    def replace(txt):
+        for old,new in changes: txt = txt.replace(old, new)
+        return txt
+    return replace
 
 def repl_qmd_links(txt, moves, src, root):
     """Rewrite relative and root-relative `.qmd` link targets in `txt` to `.md`.
@@ -62,8 +66,7 @@ def repl_qmd_links(txt, moves, src, root):
     assert repl_qmd_links('See [Guide](../guide.qmd)', moves, root/'sub/page.md', root) == 'See [Guide](../guide.md)'
     ```
     """
-    for old,new in _qmd_repls(src, root, moves): txt = txt.replace(old, new)
-    return txt
+    return _qmd_replacer(src, root, moves)(txt)
 
 def repl_html_md_links(txt):
     """Rewrite Quarto `.html.md` Markdown-copy targets in `txt` to Fastship's `.md`.
@@ -264,7 +267,7 @@ def migrate_pyproject(
 def _convert_sources(path, extra_moves):
     "Convert and rename the documents under `path`, returning the rename mapping."
     sources = [path/o for o in source_files(path)]
-    moves = {s:s.with_suffix('.md') for s in sources if s.suffix=='.qmd' and not py_fences(s.read_text(encoding='utf-8'))}
+    moves = {s:s.with_suffix('.md') for s in sources if s.suffix=='.qmd' and not py_fences(s.read_text(encoding='utf-8'), nested=True)}
     moves.update({s:s.with_name(s.name.removesuffix('.qmd.py') + '.md.py') for s in sources if s.name.endswith('.qmd.py')})
     moves.update(extra_moves or {})
     destinations = set()
@@ -273,7 +276,7 @@ def _convert_sources(path, extra_moves):
         destinations.add(new)
     for src in sources:
         if src.suffix not in ('.ipynb','.qmd','.md','.txt'): continue
-        procs = [partial(repl_qmd_links, moves=moves, src=src, root=path), repl_html_md_links]
+        procs = [_qmd_replacer(src, path, moves), repl_html_md_links]
         if src.suffix=='.txt': migrate_md_file(src, procs)
         else: migrate_quarto_source(src, procs+[repl_content_visible, repl_callout_titles, repl_frontmatter_keys])
     for old,new in moves.items(): old.rename(new)
@@ -318,14 +321,11 @@ def migrate_quarto(
             if f and f.name == CFG_FILE: raise FileExistsError(f"Cannot migrate {proj/PYPROJ} settings while {f} already exists")
         if not (qy.is_file() or ny.is_file()): raise FileNotFoundError(qy)
         cfg = _nbdev_quarto_cfg(root, proj)
-        if not qy.is_file():
-            migrate_pyproject(proj, cfg)
-            return {}
     elif not (source_cfg or project_cfg):
         if not qy.is_file(): raise FileNotFoundError(qy)
         cfg = quarto_config(read_quarto_config(qy))
 
-    moves = _convert_sources(root, extra_moves)
+    moves = {} if has_nb and not qy.is_file() else _convert_sources(root, extra_moves)
     if has_nb: migrate_pyproject(proj, cfg)
     elif cfg: (root/CFG_FILE).write_text(tomlkit.dumps(cfg), encoding='utf-8')
     return moves

@@ -59,11 +59,6 @@ def _issue_txt(issue):
     return res
 
 
-def _issues_txt(iss, label):
-    if not iss: return ""
-    return f"### {label}\n\n" + "\n".join(map(_issue_txt, iss))
-
-
 def _require_release_branch(branch: str) -> str:
     if not branch: raise SystemExit("Cannot release from detached HEAD; create a maintenance branch first")
     return branch
@@ -243,11 +238,11 @@ class Release:
         self.version = self.cfg.version
         self.gh = _gh_api(token, self.cfg.root, owner, repo)
 
-    async def _issues(self, label: str):
-        its = await self.gh.issues.list_for_repo(state="closed", sort="created", since=self.commit_date, labels=label)
-        return [o for o in its if _closed_since(o, self.commit_date)]
-
-    async def _issue_groups(self): return await asyncio.gather(*map(self._issues, self.groups.keys()))
+    async def _issue_section(self, label, title, since):
+        from ghapi.page import paged
+        pages = paged(self.gh.issues.list_for_repo, state="closed", sort="created", since=since, labels=label, per_page=100)
+        lines = [_issue_txt(o) async for page in pages for o in page if _closed_since(o, since)]
+        if lines: return f"### {title}\n\n" + "\n".join(lines)
 
     async def changelog(
         self,
@@ -256,19 +251,19 @@ class Release:
         "Generate release notes from closed labeled GitHub issues since the latest GitHub release."
         from ghapi.core import APIError
         from packaging.version import Version
-        try: self.commit_date = (lr := await self.gh.repos.get_latest_release()).published_at
+        try: lr = await self.gh.repos.get_latest_release()
         except APIError as e:
             if e.status_code != 404: raise
-            lr, self.commit_date = None, "2000-01-01T00:00:00Z"
+            lr = None
         if lr:
             self.git.fetch("--tags", "--quiet")
             _check_changelog_base(self.git, lr.tag_name)
             if Version(self.version) <= Version(lr.tag_name):
                 print(f"Error: Version bump required: expected: >{lr.tag_name}, got: {self.version}.")
                 raise SystemExit(1)
-        res = f"\n## {self.version}\n\n"
-        issues = await self._issue_groups()
-        res += "\n\n".join(filter(None, (_issues_txt(*o) for o in zip(issues, self.groups.values()))))
+        since = lr.published_at if lr else "2000-01-01T00:00:00Z"
+        groups = await asyncio.gather(*(self._issue_section(label, title, since) for label,title in self.groups.items()))
+        res = f"\n## {self.version}\n\n" + "\n\n".join(filter(None, groups))
         if debug: return res
         original = self.changefile.read_text(encoding="utf-8") if self.changefile.exists() else CHANGELOG_TMPL
         self.changefile.write_text(update_changelog(original, self.version, res), encoding="utf-8")

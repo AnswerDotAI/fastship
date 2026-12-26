@@ -31,7 +31,8 @@ def test_branch_uses_default_not_current_branch(tmp_path):
     g.init("-b", "pr/demo")
     assert cfgmod.branch(path=tmp_path) == "main"
     g.symbolic_ref("refs/remotes/origin/HEAD", "refs/remotes/origin/master")
-    assert cfgmod.branch(path=tmp_path) == "master"
+    cfg = cfgmod.get_config(tmp_path)
+    assert cfg['branch'] == cfg.branch == 'master'
     assert cfgmod.branch({"branch": "release"}, path=tmp_path) == "release"
 
 

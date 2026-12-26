@@ -56,7 +56,7 @@ Web note
 Check links.
 :::
 """, encoding='utf-8')
-    (root/'exec.qmd').write_text('```{python}\n1 + 1\n```\n', encoding='utf-8')
+    (root/'exec.qmd').write_text('::: {.callout-note}\n```{python}\n1 + 1\n```\n:::\n', encoding='utf-8')
     code = mk_cell('raise RuntimeError("do not run")')
     code.outputs = [dict(output_type='stream', name='stdout', text='Saved result\n')]
     write_nb(new_nb([mk_cell('See [Guide](guide.qmd) and [API](api.html.md)', 'markdown'), code]), root/'index.ipynb')
