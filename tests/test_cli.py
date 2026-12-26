@@ -1,4 +1,4 @@
-import sys, tempfile
+import sys, tempfile, tomlkit
 from pathlib import Path
 from fastcore.test import expect_fail
 from fastcore.utils import working_directory
@@ -113,6 +113,19 @@ def test_notebook_starter_exports(tmp_path):
     write_nb(nb, intro)
     ship_export(intro)
     assert 'Project introduction.' in (root/'README.md').read_text()
+
+
+def test_modidx_repository_url(tmp_path):
+    root = ship_new('demo', nb=True, gh_org='example', path=tmp_path)
+    gh, gl = 'https://github.com/example/demo', 'https://gitlab.com/group/sub/demo'
+    cases = [({'Repository':gl}, gl), ({'Repository':gl+'.git'}, gl), ({'Source':gl+'/'}, gl), ({'Repository':gl, 'Source':gh}, gl),
+        ({'Repository':gh+'.git'}, gh), ({'Homepage':gh}, gh)]
+    for urls, expected in cases:
+        doc = tomlkit.parse((root/'pyproject.toml').read_text())
+        doc['project']['urls'] = urls
+        (root/'pyproject.toml').write_text(tomlkit.dumps(doc))
+        ship_export(root)
+        assert parse_py_file(root/'demo/_modidx.py').literals['d']['settings']['git_url'] == expected, urls
 
 
 def test_native_site_defaults(tmp_path):
