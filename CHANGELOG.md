@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.46
+
+### Bug Fixes
+
+- Respect Python source boundaries and distinguish page metadata from content ([#98](https://github.com/AnswerDotAI/fastship/pull/98)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.45
 
 ### Bug Fixes
