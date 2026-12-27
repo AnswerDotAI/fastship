@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.48
+
+### New Features
+
+- Share page discovery across site builds and llms.txt, and preserve local edits during ship-pr ([#100](https://github.com/AnswerDotAI/fastship/pull/100)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.47
 
 ### Bug Fixes
