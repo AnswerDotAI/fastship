@@ -371,7 +371,7 @@ async def ship_pr(
 ):
     """Create a pull request from uncommitted or unpushed work, squash-merge it, and reset the default branch.
 
-    Run from the default branch with no unpulled commits on `origin`. Creates a branch, commits tracked changes, pushes, opens and labels the PR, and squash-merges it. Afterward it deletes both remote and local PR branches and resets the default branch to `origin/<default>`.
+    Run from the default branch with no unpulled commits on `origin`. Creates a branch, commits tracked changes, pushes, opens and labels the PR, and squash-merges it. After merging it switches to `origin/<default>` on the default branch and deletes the PR branches. Local edits made during the PR carry over unless they conflict, in which case Git refuses the switch.
 
     ```bash
     ship-pr "Add new feature"
@@ -415,10 +415,10 @@ async def ship_pr(
 
         try: await gh.delete_branch(branch)
         except Exception: pass
-
-    finally: g.switch(default)
-
-    g.fetch("origin")
-    g.reset("--hard", f"origin/{default}")
+        g.fetch("origin")
+    except BaseException:
+        g.switch(default)
+        raise
+    g.switch("-C", default, f"origin/{default}")
     g.branch("-D", branch)
     print(f"Done! {default} updated to include squashed commit.")

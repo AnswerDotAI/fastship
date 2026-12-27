@@ -328,11 +328,12 @@ def _trim(el, depth):
             else: _trim(c, depth-1)
         elif c.name: _trim(c, depth)
 
-def trim_toc(toc:str, depth:int=None):
-    "Limit a table of contents to `depth` nested levels, or retain all when None"
-    if not toc or depth is None: return toc
+def trim_toc(toc:str, depth:int=None, label:str=None):
+    "Limit a table of contents to `depth` nested levels and optionally set its accessible label."
+    if not toc or (depth is None and label is None): return toc
     frag = mdhtml2dom(toc)
-    _trim(frag, depth)
+    if depth is not None: _trim(frag, depth)
+    if label is not None and (els:=frag.element_children): els[0].attrs['aria-label'] = label
     return frag.to_html()
 
 # %% #d56c7793

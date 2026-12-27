@@ -51,6 +51,7 @@ def test_git_merge_driver(tmp_path):
     proc = git('merge', 'add-heading', check=False)
     assert proc.stderr == '' and proc.returncode != 0
     nb = read_nb(p)
+    assert len({c['id'] for c in p.read_json()['cells']}) == len(nb.cells)
     assert [o.source for o in nb.cells] == [
         '# Random numbers', '`<<<<<<< HEAD`', 'import random,os', 'Calculate a random number:',
         '`=======`', 'import random,sys', '`>>>>>>> add-heading`', 'random.random()']

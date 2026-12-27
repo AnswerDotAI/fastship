@@ -48,6 +48,7 @@ def _prefix_order(rel):
 
 class Page:
     "A source document, its metadata, and its output destination"
+    module_doc = None
     def __init__(
         self,
         rel:str,        # Path of the document relative to the source root
@@ -94,15 +95,15 @@ def _git_ignored(root):
     out = g.ls_files(o=True, i=True, exclude_standard=True, directory=True, z=True) or ''
     return {o.rstrip('/') for o in out.split('\0') if o}
 
-def _excluded(rel, patterns): return hidden(rel) or any(fnmatch(rel, p) for p in patterns or ())
+def _excluded(rel, patterns): return hidden(rel) or any(fnmatch(rel, p) for p in patterns)
 
 def source_files(
     root:str,    # Directory of source documents
-    exclude=None # Glob patterns, relative to `root`, of paths to leave out
+    exclude=None # One or more glob patterns, relative to `root`, of paths to leave out
 ):
     "Paths relative to `root` of the files a site publishes: not hidden, not gitignored, not `ship.toml`, and not matching `exclude`"
     root = Path(root).expanduser()
-    ign = _git_ignored(root)
+    ign,exclude = _git_ignored(root),L(exclude)
     def rel(p, nm): return Path(p, nm).relative_to(root).as_posix()
     def skip(p, nm):
         r = rel(p, nm)

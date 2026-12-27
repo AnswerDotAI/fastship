@@ -196,14 +196,12 @@ Index public module symbols into `d = {'settings': ..., 'syms': ...}` and persis
 
 
 def mod_syms(
-    mod_pages: dict, # `{mod_nm: (page_html_rel, py_rel)}` mapping modules to their HTML page and source path
-    specs=(), # Automatically discovered pages returned by `py_page_specs`
+    mod_pages: dict, # Module → (relative Python source path, Page) from `py_page_specs`
 ) -> dict: # `{mod_nm: {qual_sym: (page_html#anchor, py_rel)}}`
     "Build the `syms` index mapping public modules, classes, callables, and class members to doc anchors and source paths."
-    pages = {name: page.module_doc for name,_,page in specs}
     syms = {}
-    for mod_nm, (page_html, py_rel) in mod_pages.items():
-        doc = pages.get(mod_nm)
+    for mod_nm, (py_rel, page) in mod_pages.items():
+        page_html, doc = Path(page.dest).as_posix(), page.module_doc
         try: mod = doc.mod if doc else importlib.import_module(mod_nm)
         except Exception: continue
         items = doc.items if doc else _doc_items(mod)
@@ -315,7 +313,7 @@ def _nb_syms(mod_name, loc, rel, text):
 
 
 def _project_syms(project, blob=''):
-    syms = mod_syms(project.modules, project.specs)
+    syms = mod_syms(project.modules)
     for name, (loc, py, text) in project.exports.items():
         syms.update(_nb_syms(name, loc, py.relative_to(project.proj), text))
     return _linked_syms(syms, blob) if blob else syms

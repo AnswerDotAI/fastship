@@ -11,7 +11,7 @@ __all__ = ['OUT_MAXLEN', 'read_nb_from_git', 'nbs_pair', 'changed_cells', 'cell_
 # %% #10c8ad0b
 import json
 from fastcore.utils import *
-from fastcore.meta import delegates
+from fastcore.meta import delegates, delegated
 from fastcore.script import *
 from subprocess import CalledProcessError
 from typing import Annotated
@@ -151,19 +151,16 @@ def render_diff(
     return '\n\n'.join(res)
 
 # %% #7f90d675
+@delegates(render_diff)
 def nb_diff(
     nb_path, # Path to the notebook
     ref_a='HEAD', # First git ref
     ref_b=None, # Second git ref; None for working dir
-    maxlen:int=MAXLEN, # Truncate diff lines to this width (falsy: no limit)
-    color:bool=False, # Add ANSI colors?
-    context:int=1, # Unchanged cells to show either side of each change
-    line_context:int=3, # Unchanged source lines to show either side of each change
-    show_out:bool=True # Show the stored outputs of changed and added cells?
+    **kwargs
 ): # Rendered diff of changed cells
     "Rendered cell diff for `nb_path` between two refs"
     a,b = nbs_pair(nb_path, ref_a, ref_b)
-    return render_diff(a, b, maxlen=maxlen, color=color, context=context, line_context=line_context, show_out=show_out)
+    return render_diff(a, b, **kwargs)
 
 # %% #ab9f0b26
 def _file_cells(path):
@@ -173,6 +170,7 @@ def _file_cells(path):
 _pos = Annotated[str, {'opt':False, 'nargs':'?'}]  # optional positional CLI arg, as git passes them
 
 @call_parse
+@delegated(render_diff, but='color')
 def ship_diff_driver(
     path:str, # Repo path of the file being diffed
     old_file:_pos=None, # Pre-change file (git temp file, or /dev/null)
@@ -183,18 +181,13 @@ def ship_diff_driver(
     new_mode:_pos=None, # Post-change file mode
     rename_to:_pos=None, # New repo path, when git detected a rename
     similarity:_pos=None, # Similarity score, when git detected a rename
-    maxlen:int=MAXLEN, # Truncate diff lines to this width (0 for no limit)
-    context:int=1, # Unchanged notebook cells to show either side of each change
-    line_context:int=3, # Unchanged source lines to show either side of each change
-    show_out:bool=True # Show the stored outputs of changed and added cells?
+    **kwargs
 ):
     "Git external diff driver for notebooks and plain text files"
     if not new_file: return print(f'unmerged: {path}')
     color = sys.stdout.isatty() or os.environ.get('GIT_PAGER_IN_USE')=='true'
-    if Path(path).suffix=='.ipynb':
-        res = render_diff(_file_cells(old_file), _file_cells(new_file), maxlen=maxlen, color=color,
-            context=context, line_context=line_context, show_out=show_out)
-    else: res = render_file_diff(old_file, new_file, maxlen=maxlen, color=color, context=line_context)
+    if Path(path).suffix=='.ipynb': res = render_diff(_file_cells(old_file), _file_cells(new_file), color=color, **kwargs)
+    else: res = render_file_diff(old_file, new_file, maxlen=kwargs['maxlen'], color=color, context=kwargs['line_context'])
     meta = []
     if rename_to: meta.append(f'rename to {rename_to}')
     if old_mode and new_mode and old_mode!=new_mode: meta.append(f'mode {old_mode} -> {new_mode}')
@@ -206,18 +199,16 @@ def ship_diff_driver(
 
 # %% #2604c719
 @call_parse
+@delegates(render_diff)
 def ship_diff(
     path:str=None, # Notebook or directory (default: project's notebooks folder)
     ref_a:str='HEAD', # First git ref
     ref_b:str=None, # Second git ref (default: working directory)
-    maxlen:int=MAXLEN, # Truncate diff lines to this width (0 for no limit)
-    color:bool_arg=None, # Add ANSI colors? (default: only if stdout is a tty)
-    context:int=1, # Unchanged cells to show either side of each change
-    line_context:int=3, # Unchanged source lines to show either side of each change
-    show_out:bool=True # Show the stored outputs of changed and added cells?
+    *, color:bool_arg=None, # Add ANSI colors? (default: only if stdout is a tty)
+    **kwargs
 ):
     "Cell-level diffs for changed notebooks between two git refs"
     if color is None: color = sys.stdout.isatty()
     for p in sorted(nbglob(path)):
-        res = nb_diff(p, ref_a, ref_b, maxlen=maxlen, color=color, context=context, line_context=line_context, show_out=show_out)
+        res = nb_diff(p, ref_a, ref_b, color=color, **kwargs)
         if res: print(render_line(f'# {p}', 0, color), res, sep='\n', end='\n\n')
