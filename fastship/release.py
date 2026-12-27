@@ -296,7 +296,7 @@ async def ship_release(
 ):
     """Run the release workflow for the current project, then bump and push the version.
 
-    Each file in `version-files` must contain the current version exactly once before release.
+    In `version-files`, a `package.json` must match the project version in its top-level `version` field. Other files must contain the current version exactly once.
 
     - Local Python packages (including notebook-authored packages): updates `CHANGELOG.md`, refreshes tracked exports, builds with `uv build --clear`, commits and pushes, creates the GitHub release, publishes via `uv publish`, and commits a `[skip ci]` version bump.
     - Package-less projects (`gh_only`): creates a GitHub release with auto-generated notes and bumps the static version.

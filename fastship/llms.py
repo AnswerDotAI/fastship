@@ -105,39 +105,14 @@ def _nav_to_tree(items: list[dict], url2mod: dict, excl: set[str], url_fn) -> tu
     return top, subs
 
 
-def _section_items(tree, name):
-    section = tree.setdefault(name, [])
-    return section.setdefault('items', []) if isinstance(section, dict) else section
-
-
-def _has_mod(v, mod: str) -> bool:
-    if isinstance(v, dict): return any(_has_mod(x, mod) for k, x in v.items() if k != 'desc')
-    return mod in (v or ())
-
-
-def _add_guidance(tree: dict, pkg_dir: Path | None, excl: set[str]) -> dict:
-    if not pkg_dir: return tree
-    if not ((pkg_dir/'guidance.py').is_file() or (pkg_dir/'guidance'/'__init__.py').is_file()): return tree
-    gmod = f'{pkg_dir.name}.guidance'
-    if gmod.lower() in excl or 'guidance' in excl or _has_mod(tree, gmod): return tree
-    if 'Docs' not in tree: return {'Docs': [gmod], **tree}
-    _section_items(tree, 'Docs').insert(0, gmod)
-    return tree
-
-
-def _exclusions(names): return {str(x).strip('/').lower() for x in L(names)}
-
-
-def _catalog(pages, mod_urls, ship, excl, url_fn=_href_md):
-    from .site import Site
-    nav = Site(pages, **ship).sidebar_items
-    top, subs = _nav_to_tree(nav, {u:m for m,u in (mod_urls or {}).items()}, excl, url_fn)
-    tree = ({'Docs': top} if top else {}) | subs
-    for sec, vals in (ship.get('llms_extra') or {}).items():
-        items = _section_items(tree, sec)
-        add = [tuple(x) if isinstance(x, list) else x for x in L(vals)]
-        items.extend([x for x in add if x not in items])
-    return tree
+def page_catalog(site, mod_urls, pkg_path=None, url_fn=_href_md):
+    "Project the visible sidebar onto the published catalog. An explicit empty selection suppresses module discovery."
+    ship = site.settings
+    excl = {str(x).strip('/').lower() for x in L(ship.get('llms_exclude'))}
+    top, subs = _nav_to_tree(site.sidebar_items, {u:m for m,u in mod_urls.items()}, excl, url_fn)
+    docs = ({'Docs': top} if top else {}) | subs
+    tree = norm_docs(docs, pkg_path, mod_urls={}, extra=ship.get('llms_extra'), exclude=excl)
+    if tree or excl or ship.get('sidebar_links') is not None or ship.get('draft_mode'): return tree
 
 
 def docs_tree(
@@ -152,14 +127,15 @@ def docs_tree(
     settings: dict = None, # Optional site settings dict for the sidebar
 ) -> dict:
     "Resolve project docs into `{section: items | {desc?, items?, Sub: ...}}` from the single site reading order."
-    from .site import SiteSource
+    from .site import Site, SiteSource
     src = SiteSource(root) if discovered is None or settings is None else None
     ship = src.ship if settings is None else settings
     if discovered is None: discovered = src.discover(docs_dir, settings)
     if sidebar_links is not None: ship = ship | {'sidebar_links': sidebar_links}
     if llms_extra is not None: ship = ship | {'llms_extra': llms_extra}
-    excl = _exclusions(ifnone(llms_exclude, ship.get('llms_exclude')))
-    return _catalog(*discovered, ship, excl, url_fn or _href_md)
+    if llms_exclude is not None: ship = ship | {'llms_exclude': llms_exclude}
+    pages, mod_urls = discovered
+    return page_catalog(Site(pages, **ship), mod_urls, url_fn=url_fn or _href_md) or {}
 
 
 """## Building `llms.txt`
@@ -218,7 +194,7 @@ def pkg_llms(
     if sk.summary: parts.append(f'> {sk.summary}')
     if base: parts.append(f'Base URL: {base}')
     if sk.body: parts.append(sk.body)
-    sects = norm_docs(docs) if docs is not None else norm_docs(sk.docs, pkg_dir, pkg_name, mod_urls=urls or None)
+    sects = docs if docs is not None else norm_docs(sk.docs, pkg_dir, pkg_name, mod_urls=urls or None)
     mod_fn = partial(_mod_line, pkg_dir=pkg_dir, pkg_name=pkg_name, urls=urls, comps=comps)
     parts.extend(render_docs(sects, mod_fn))
     return '\n\n'.join(parts) + '\n', comps
@@ -240,23 +216,17 @@ def project_llms(
     ddir = Path(ship_path).expanduser().resolve() if ship_path else cfg.ship_path
     if pkg_path is not None: pkg_path = Path(pkg_path).expanduser().resolve()
     elif cfg.pkg_path and cfg.pkg_path.is_dir(): pkg_path = cfg.pkg_path
-    if discovered is None:
-        from .site import discover_project_pages
-        discovered = discover_project_pages(cfg.root, ddir, pkg_path, ship.get('exclude'), data, ship)
+    from .site import Site, discover_project_pages
+    if discovered is None: discovered = discover_project_pages(cfg.root, ddir, pkg_path, ship.get('exclude'), data, ship)
     url = docs_base_url(cfg.root, data, ship) if base_url is None else base_url
-    return _page_llms(cfg.root, ddir, pkg_path, ship | dict(site_url=url, description=cfg.description), *discovered)
+    pages, mod_urls = discovered
+    site = Site(pages, **(ship | dict(site_url=url, description=cfg.description)))
+    return _page_llms(cfg.root, ddir, pkg_path, site, mod_urls)
 
 
-def page_catalog(pkg_path, ship, pages, mod_urls):
-    "An explicit sidebar or visibility filter can leave an empty catalog. Otherwise fall back to module discovery when no entries remain."
-    excl = _exclusions(ship.get('llms_exclude'))
-    tree = _add_guidance(_catalog(pages, mod_urls, ship, excl), pkg_path, excl)
-    if tree or excl or ship.get('sidebar_links') is not None or ship.get('draft_mode'): return tree
-
-
-def _page_llms(r, ddir, pkg_path, ship, pages, mod_urls):
-    target = pkg_path or r
-    tree = page_catalog(pkg_path, ship, pages, mod_urls)
+def _page_llms(r, ddir, pkg_path, site, mod_urls):
+    target, ship = pkg_path or r, site.settings
+    tree = page_catalog(site, mod_urls, pkg_path)
     kw = dict(base_url=ship.get('site_url', ''), mod_urls=mod_urls, docs=tree)
     if not (target/'skill.py').is_file() and ddir and ddir.is_dir():
         if intro := _index_mdoc(ddir / ship.get('readme_nb', 'index.ipynb')): kw |= dict(summary=ship.get('description', ''), body=intro)

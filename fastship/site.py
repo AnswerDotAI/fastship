@@ -33,6 +33,7 @@ __all__ = ['DEFAULTS', 'SRC_EXTS', 'DOC_EXTS', 'DEFAULT_OUT', 'SOCIAL', 'BLOCK_K
 
 # %% #3e5dc2d7
 import posixpath, shutil, warnings
+from functools import cached_property
 from html import escape, unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from fastcore.utils import *
@@ -72,7 +73,19 @@ class Site:
         self.pages,self.root,self.files,self.settings = L(pages), root, L(files), AttrDict(settings)
         rendered = {p.rel for p in self.pages} | {f.src for f in self.files}
         self.assets = set(paths) - rendered
+        self._indexes = {str(Path(p.rel).parent): p for p in self.pages if p.nm=='index'}
     def __repr__(self): return f'Site({len(self.pages)} pages)' 
+    @cached_property
+    def sidebar_items(self):
+        "Visible sidebar items in reading order, from `sidebar_links` or the document tree."
+        links = self.settings.get('sidebar_links')
+        items = resolve_nav(self.pages, links, site=self)
+        return items if links is None else self.visible_links(items)
+    @cached_property
+    def by_path(self):
+        "Map extensionless source and output paths, including index directories, to pages"
+        sub = self.root.name if self.root and self.root.name == 'ship' and (self.root.parent/PYPROJ).is_file() else None
+        return page_index(self.pages, sub=sub)
 
 # %% #abdc02fe
 @patch
@@ -86,8 +99,6 @@ def discoverable_pages(self:Site):
     return self.pages.filter(self.discoverable)
 
 # %% #5b784a03
-def _indexes(pages): return {str(Path(p.rel).parent): p for p in pages if p.nm=='index'}
-
 def _dirs(rel):
     parts = Path(rel).parent.parts
     return ['/'.join(parts[:i]) for i in range(1, len(parts)+1)]
@@ -99,10 +110,10 @@ def opts(
     page # Page to resolve settings for
 ):
     "Settings for `page`: defaults < site < ancestor directory indexes < page frontmatter"
-    res,idxs = dict(DEFAULTS),_indexes(self.pages)
+    res = dict(DEFAULTS)
     srcs = [self.settings]
     for d in _dirs(page.rel):
-        if (idx := idxs.get(d)) and idx is not page: srcs.append(idx.meta)
+        if (idx := self._indexes.get(d)) and idx is not page: srcs.append(idx.meta)
     srcs.append(page.meta)
     for src in srcs: res.update({k:v for k,v in src.items() if k in DEFAULTS})
     return AttrDict(res)
@@ -241,17 +252,8 @@ def resolve_nav(
 ):
     "Build one normalized navigation tree (`text`, `href`, optional `desc` and `children`) shared by sidebar and LLM docs"
     if sidebar_links is None: return [_nav_item(o) for o in (site if site is not None else Site(pages, **(settings or {}))).sections]
-    by_src = page_index(pages)
+    by_src = site.by_path if site is not None else page_index(pages)
     return [_resolve_nav_item(o, by_src) for o in sidebar_links]
-
-# %% #bf6fc620
-@patch(as_prop=True)
-def sidebar_items(self:Site):
-    "Visible sidebar items in reading order, from `sidebar_links` or the document tree."
-    links = self.settings.get('sidebar_links')
-    items = resolve_nav(self.pages, links, site=self)
-    return items if links is None else self.visible_links(items)
-
 
 # %% #692d2c54
 def _navlist(items, page, expanded=False):
@@ -422,12 +424,13 @@ def read(src:SiteSource, cls=Site, nbproc=None, mdproc=None, scripts=True, n_wor
         from fastship.llms import _page_llms
         pages += [Page(rel, md(txt, rel)) for rel, txt in auto]
         _synth_proj_pages(src.proj, src.root, pages, settings, md=md)
+    site = cls(pages, root=inputs, files=files, **settings)
+    if src.proj:
         have = {f.dest for f in files} | set(inputs.paths)
         if 'llms.txt' not in have:
-            llms_files, _ = _page_llms(src.proj, src.docs, src.pkg, settings, pages, mod_urls)
-            files += [GeneratedFile(nm, nm, body) for nm, body in llms_files.items() if nm not in have]
-    site = cls(pages, root=inputs, files=files, **settings)
-    if src.proj: site._proj, site._inputs, site._repo_root, site._repo_blob = src.proj, (src.pkg,), src.proj, src.repo_blob
+            llms_files, _ = _page_llms(src.proj, src.docs, src.pkg, site, mod_urls)
+            site.files += [GeneratedFile(nm, nm, body) for nm, body in llms_files.items() if nm not in have]
+        site._proj, site._inputs, site._repo_root, site._repo_blob = src.proj, (src.pkg,), src.proj, src.repo_blob
     return site
 
 # %% #f9188fed
@@ -469,13 +472,6 @@ def header(
         Summary('Menu'),
         Nav(Ul(*items), aria_label='Primary'), cls='header-nav', open=True) if items else None
     return Header(brand, menu, self.tools(page), cls='site-header')
-
-# %% #abaaa284
-@patch(as_prop=True)
-def by_path(self:Site):
-    "Map extensionless source and output paths, including index directories, to pages"
-    sub = self.root.name if self.root and self.root.name == 'ship' and (self.root.parent/PYPROJ).is_file() else None
-    return page_index(self.pages, sub=sub)
 
 # %% #4bd54885
 class Linker:

@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 from fastcore.all import *
 from fastcore.meta import delegates
-from fastcore.nbio import fm_default_eval, mk_cell, read_nb, write_nb
+from fastcore.nbio import fm_default_eval, directives, read_nb, write_nb
 from fastcore.project import project_root
 from fastcore.pyparse import parse_py, parse_py_file, str_expr
 
@@ -180,28 +180,9 @@ def _run_pytest(root: Path, target: Path, verbose: bool) -> bool:
     return res.returncode in (0, 5)
 
 
-def _run_mod_task(item, **kwargs): return test_py(*item, **kwargs)
-
-
-def test_py(
-    fn: str | Path, # Path to the `.py` module to execute
-    mod_nm: str = None, # Importable module name (inferred from project layout when omitted)
-    pkg: str = None, # Parent package name for relative imports (inferred from `mod_nm`)
-    root: Path = None, # Working directory during execution (defaults to project root or `fn.parent`)
-    skip_flags=None, # Directive flags that skip a `{python}` block unless forced
-    force_flags=None, # Directive flags forced to run despite `skip_flags`
-    do_print: bool = False, # Print start and completion lines
-    showerr: bool = True, # Write failure traceback to stderr
-    verbose: bool = False, # Stream stdout and stderr from executed blocks
-    timeout: int = 600, # Per-step timeout in seconds (`None` disables timeout)
-) -> tuple[bool, float]: # `(passed, elapsed_seconds)`
-    "Execute literate tests in `fn`, printing formatted tracebacks to stderr on failure."
-    fn = Path(fn)
-    if do_print: print(f"Starting {fn}")
-    ok, dt, err = run_py_mod(fn, mod_nm=mod_nm, pkg=pkg, root=root, skip_flags=skip_flags, force_flags=force_flags,
-        verbose=verbose, timeout=timeout)
-    _report(fn, err, showerr, do_print)
-    return ok, dt
+def _run_mod_task(item, **kwargs):
+    fn, mod_nm, pkg, root = item
+    return test_py(fn, mod_nm=mod_nm, pkg=pkg, root=root, **kwargs)
 
 
 def _exec_steps(k, steps, fn, verbose):
@@ -277,6 +258,22 @@ def run_py_mod(
     return not err, time.monotonic() - t0, err
 
 
+@delegates(run_py_mod)
+def test_py(
+    fn: str | Path, # Path to the `.py` module to execute
+    *,
+    do_print: bool = False, # Print start and completion lines
+    showerr: bool = True, # Write failure traceback to stderr
+    **kwargs
+) -> tuple[bool, float]: # `(passed, elapsed_seconds)`
+    "Execute literate tests in `fn`, printing formatted tracebacks to stderr on failure."
+    fn = Path(fn)
+    if do_print: print(f"Starting {fn}")
+    ok, dt, err = run_py_mod(fn, **kwargs)
+    _report(fn, err, showerr, do_print)
+    return ok, dt
+
+
 """## Discovering and extracting literate module steps
 
 Pure helpers for turning a module's AST and docstrings into ordered `PyStep` objects, filtering by directives, and finding eligible literate test modules.
@@ -296,9 +293,9 @@ class PyStep(NamedTuple):
 def _blocks_from_doc(doc: str | None, base_lineno: int, label: str, section=False) -> list[PyStep]:
     if not doc: return []
     clean = inspect.cleandoc(doc)
-    defaults = mk_cell(clean).directives if section else {}
+    defaults = directives(clean) if section else {}
     defaults.pop("hide", None)
-    return [PyStep(code, base_lineno + off, label, defaults | mk_cell(code).directives) for code, off in py_fences(clean)]
+    return [PyStep(code, base_lineno + off, label, defaults | directives(code)) for code, off in py_fences(clean)]
 
 
 def _def_doc_steps(node: ast.AST, prefix: str = "") -> list[PyStep]:

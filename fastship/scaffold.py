@@ -19,7 +19,7 @@ from pathlib import Path
 
 from fastcore.all import *  # Path, nested_idx, call_parse, CliError, write_if_changed, ...
 
-from .config import (DEFAULT_LABEL_GROUPS, get_config,
+from .config import (DEFAULT_LABEL_GROUPS, edit_toml, get_config, read_ship_cfg,
     gh_url, git_cmd, is_maturin_project, pages_url, project_type, toml_set, write_npm_version)
 from .ghpages import DOCS_WORKFLOW, docs_workflow, fastws_docs_install
 from .release import CHANGELOG_TMPL, _build_dist
@@ -138,7 +138,9 @@ def _cargo_package(proj: str, desc: str, gh_org: str, inherit: bool = False) -> 
         tomlkit.dumps(dict(description=desc, repository=gh_url(gh_org, proj))).rstrip()])
 
 
-def _template_npm_workflow(py: bool, has_build: bool, has_deps: bool) -> str:
+def _template_npm_workflow(pkg, py: bool) -> str:
+    has_build = nested_idx(pkg, "scripts", "build")
+    has_deps = pkg.get("dependencies") or pkg.get("devDependencies")
     steps = ["      - uses: actions/checkout@v7"]
     if py: steps.append("      - uses: AnswerDotAI/workflows/setup-uv@master\n        with:\n          python-version: '3.13'")
     steps.append("      - uses: actions/setup-node@v7\n        with:\n          node-version: 'lts/*'\n          registry-url: https://registry.npmjs.org")
@@ -410,9 +412,8 @@ mod tests {
 def _template_crate_readme(proj_name: str, desc: str, test: str) -> str:
     return _tag_readme(proj_name, desc, test, "The workflow publishes the crate to crates.io and creates the GitHub release. " + _CRATES_FIRST, setup=())
 
-def _ensure_project_dynamic_version(p: Path):
-    "Make `[project]` use maturin's `Cargo.toml`-derived version."
-    doc = tomlkit.parse(p.read_text(encoding="utf-8"))
+def _configure_maturin(doc, p):
+    "Use Cargo's version and supply the development tools when missing."
     if "project" not in doc: raise ValueError(f"Could not find [project] in {p}")
     proj = doc["project"]
     proj.pop("version", None)
@@ -420,7 +421,7 @@ def _ensure_project_dynamic_version(p: Path):
     if dyn is None: proj["dynamic"] = ["version"]
     elif not isinstance(dyn, list): raise ValueError(f"{p} [project].dynamic must be a list")
     elif "version" not in dyn: dyn.append("version")
-    write_if_changed(p, tomlkit.dumps(doc))
+    toml_set(doc, "project.optional-dependencies", dict(dev=_RS_DEV_DEPS), replace=False)
 
 
 """## Creating and adopting projects
@@ -514,11 +515,6 @@ def ship_new(
     return _scaffold(target, files, force, *commands, test)
 
 
-def _set_ship(cfg, items, replace=True):
-    path = cfg.config_file
-    toml_set(path, "tool.fastship" if path==cfg.pyproject else "", items, replace=replace)
-    print(f"Updated {path}")
-
 @call_parse
 def ship_rs_init(
     branch: str = None, # Release branch (defaults to existing or default branch)
@@ -526,17 +522,40 @@ def ship_rs_init(
 ):
     """Configure an existing maturin/PyO3 project's `pyproject.toml` for `fastship` without modifying application source files.
 
-    Removes any static `[project].version`, adds `"version"` to `[project].dynamic`, adds `[project.optional-dependencies].dev` when absent, sets `branch` in the project's Fastship config, and prints the lines to add manually if you want runtime `__version__` exposed from Cargo.
+    Removes a static `[project].version`, adds `"version"` to `[project].dynamic` and supplies `[project.optional-dependencies].dev` when absent. Pass `branch` to store a release branch.
     """
     from fastcore.project import find_pyproject
-    cfg = get_config(find_pyproject())
-    pyproj = cfg.pyproject
-    if not is_maturin_project(cfg.data): raise CliError(f"{pyproj} does not look like a maturin project")
-    if not (cfg.root / "Cargo.toml").exists(): raise CliError(f"Missing {cfg.root / 'Cargo.toml'}")
-    _ensure_project_dynamic_version(pyproj)
-    toml_set(pyproj, "project.optional-dependencies", dict(dev=_RS_DEV_DEPS), replace=False)
-    _set_ship(cfg, dict(branch=branch or cfg.branch), replace=force)
+    pyproj = find_pyproject()
+    with edit_toml(pyproj) as doc:
+        _, path = read_ship_cfg(pyproj.parent, doc)
+        if not is_maturin_project(doc): raise CliError(f"{pyproj} does not look like a maturin project")
+        if not (cargo := pyproj.with_name("Cargo.toml")).exists(): raise CliError(f"Missing {cargo}")
+        _configure_maturin(doc, pyproj)
+        if branch:
+            if path and path != pyproj: toml_set(path, "", dict(branch=branch), replace=force)
+            else: toml_set(doc, "tool.fastship", dict(branch=branch), replace=force)
     print('To expose Cargo version at runtime, add in your PyO3 module:\n  m.add("__version__", env!("CARGO_PKG_VERSION"))?;\nAnd re-export `__version__` from your Python package `__init__.py` if wrapped.')
+
+
+def _configure_npm(cfg, branch):
+    "Read the npm package and synchronize its version and release settings for dual publishing."
+    path = cfg.root / "package.json"
+    if not path.exists(): raise CliError(f"Missing {path}")
+    pkg = path.read_json()
+    if not pkg.get("name") or not pkg.get("version"): raise CliError(f"{path} must define name and version")
+    if not cfg.pyproject: return pkg
+    kind = project_type(cfg.root, cfg.data)
+    if kind != "python": raise CliError(f"{cfg.pyproject} is a {kind} project; ship-npm-init supports Python+npm and npm-only projects")
+    if cfg.gh_only: raise CliError(f"{cfg.pyproject} has no Python package to publish")
+    version = cfg.version
+    if pkg["version"] != version:
+        write_npm_version(path, version)
+        print(f"Synced {path} version: {pkg['version']} -> {version}")
+    settings = dict(release="tag")
+    if branch: settings["branch"] = branch
+    if path not in cfg.version_files: settings["version-files"] = [*cfg["version_files"], path.name]
+    toml_set(cfg.config_file, "tool.fastship" if cfg.config_file==cfg.pyproject else "", settings)
+    return pkg
 
 
 @call_parse
@@ -549,28 +568,10 @@ def ship_npm_init(
     Writes `.github/workflows/ci.yml` (running `npm run build` when defined, `uv build --clear` for Python+npm, and publishing on `v*` tags). For Python+npm projects, syncs `package.json`'s version to Python's version, sets `release = "tag"` in the project's Fastship config, and adds `"package.json"` to `version-files`.
     """
     cfg = get_config()
-    root = cfg.root
-    pkg_json = root / "package.json"
-    if not pkg_json.exists(): raise CliError(f"Missing {pkg_json}")
-    pkg = pkg_json.read_json()
-    if not pkg.get("name") or not pkg.get("version"): raise CliError(f"{pkg_json} must define name and version")
-    wf = root / ".github" / "workflows" / "ci.yml"
+    wf = cfg.root / ".github" / "workflows" / "ci.yml"
     if wf.exists() and not force: raise CliError(f"{wf} already exists (use --force to overwrite)")
-    is_py = cfg.pyproject is not None
-    if is_py:
-        kind = project_type(root, cfg.data)
-        if kind != "python": raise CliError(f"{cfg.pyproject} is a {kind} project; ship-npm-init supports Python+npm and npm-only projects")
-        if cfg.gh_only: raise CliError(f"{cfg.pyproject} has no Python package to publish")
-        version = cfg.version
-        if pkg["version"] != version:
-            write_npm_version(pkg_json, version)
-            print(f"Synced {pkg_json} version: {pkg['version']} -> {version}")
-        vf = cfg.ship.get("version_files") or []
-        if pkg_json not in cfg.version_files: vf = [*vf, "package.json"]
-        _set_ship(cfg, {"branch":branch or cfg.branch, "release":"tag", "version-files":vf})
-    has_build = bool((pkg.get("scripts") or {}).get("build"))
-    has_deps = bool(pkg.get("dependencies") or pkg.get("devDependencies"))
-    wf.mk_write(_template_npm_workflow(py=is_py, has_build=has_build, has_deps=has_deps))
+    pkg = _configure_npm(cfg, branch)
+    wf.mk_write(_template_npm_workflow(pkg, cfg.pyproject is not None))
     print(f"Wrote {wf}")
     return wf
 
