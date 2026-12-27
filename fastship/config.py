@@ -22,13 +22,14 @@ __all__ = [
     "find_project", "project_type", "ship_src_dir", "find_pkg_path", "gh_only", "is_maturin_project",
     "ShipConfig", "get_config", "version_source", "bump_cfg", "ship_bump", "version_copies", "write_npm_version",
     "branch", "parse_repo", "repo_slug", "repo_branch", "repo_blob_base", "git_cmd",
-    "gh_url", "pages_url", "docs_base_url", "modidx_settings", "project_defaults", "toml_set",
+    "gh_url", "pages_url", "docs_base_url", "modidx_settings", "project_defaults", "edit_toml", "toml_set",
     "page_nm", "create_output", "show_src", "nbpath2html", "nbpath2docurl",
     "is_export_call", "update_init_mdoc", "import_obj", "import_objs", "write_cells",
 ]
 
 from collections.abc import Callable
-import ast, importlib, json, re, shlex, sys, subprocess, tomllib
+from contextlib import contextmanager
+import ast, importlib, json, re, shlex, sys, tomllib
 import tomlkit
 from dataclasses import dataclass, field
 from typing import Literal
@@ -39,6 +40,7 @@ from fastcore.nbio import is_export_call, read_nb
 from fastcore.project import *
 from fastcore.project import find_pkg_path as _fc_find_pkg_path
 from fastcore.pyparse import parse_py
+from fastgit import Git
 
 CFG_FILE = "ship.toml"
 PYPROJ = "pyproject.toml"
@@ -323,13 +325,12 @@ def _static_version(cfg):
     node, version = mod.assigns.get('__version__'), mod.literals.get('__version__')
     lines = mod.src.lines
     if not (isinstance(version, str) and isinstance(node, ast.Assign) and len(node.targets)==1
-        and lines[node.lineno-1].strip()==src[slice(*mod.src.span(node))]):
+        and lines[node.lineno-1].strip()==mod.src.segment(node)):
         raise CliError(f'Expected a standalone __version__ string assignment in {cfg.init_file}')
     del lines[node.lineno-1]
-    doc = tomlkit.parse(cfg.pyproject.read_text(encoding='utf-8'))
-    del doc['project']['dynamic'], doc['tool']['setuptools']['dynamic']
-    doc['project']['version'] = version
-    write_if_changed(cfg.pyproject, tomlkit.dumps(doc))
+    with edit_toml(cfg.pyproject) as doc:
+        del doc['project']['dynamic'], doc['tool']['setuptools']['dynamic']
+        doc['project']['version'] = version
     write_if_changed(cfg.init_file, ''.join(lines))
 
 def bump_cfg(
@@ -344,9 +345,9 @@ def bump_cfg(
         print("Warning: Versioning via __version__ is deprecated. Update any references to __version__ and run ship-clean --static-version.", file=sys.stderr)
     print(f"Old version: {old}")
     new = bump_version(old, part=part, unbump=unbump)
-    copies = version_copies(old, cfg.version_files)
+    copies = version_copies(old, cfg.version_files, new)
     write(new)
-    for p, text in copies.items(): p.write_text(text.replace(old, new), encoding="utf-8")
+    for p, text in copies.items(): p.write_text(text, encoding="utf-8")
     print(f"New version: {new}")
     return new
 
@@ -360,22 +361,31 @@ def ship_bump(
     bump_cfg(get_config(), part=part, unbump=unbump)
 
 
-def version_copies(old: str, version_files: list[Path]) -> dict[Path, str]:
-    "Read synchronized `version_files` and raise `ValueError` unless `old` appears exactly once in each before any write."
-    copies = {p: p.read_text(encoding="utf-8") for p in version_files}
-    for p, text in copies.items():
-        if text.count(old) != 1: raise ValueError(f"Expected exactly one {old!r} in {p}")
+def version_copies(old: str, version_files: list[Path], new: str = None) -> dict[Path, str]:
+    "Validate each copy of the old version before writing. Return the file contents with the new version when supplied."
+    copies = {}
+    for p in version_files:
+        text = p.read_text(encoding="utf-8")
+        if p.name == 'package.json': text = _npm_text(p, text, new, old)
+        elif text.count(old) != 1: raise ValueError(f"Expected exactly one {old!r} in {p}")
+        elif new is not None: text = text.replace(old, new)
+        copies[p] = text
     return copies
+
+
+def _npm_text(path, text, version, expected=None):
+    data = json.loads(text)
+    if "version" not in data: raise ValueError(f"No version field found in {path}")
+    if expected is not None and data["version"] != expected: raise ValueError(f"Expected version {expected!r} in {path}")
+    if version is None: return text
+    data["version"] = version
+    m = re.search(r'^\n*\{\r?\n([ \t]+)"', text)
+    return json.dumps(data, indent=m.group(1) if m else 2, ensure_ascii=False) + "\n"
 
 
 def write_npm_version(pkg_json: Path, version: str):
     "Rewrite the top-level `version` field in `pkg_json`, preserving existing indentation."
-    txt = pkg_json.read_text(encoding="utf-8")
-    data = json.loads(txt)
-    if "version" not in data: raise ValueError(f"No version field found in {pkg_json}")
-    data["version"] = version
-    m = re.search(r'^\n*\{\r?\n([ \t]+)"', txt)
-    pkg_json.write_text(json.dumps(data, indent=m.group(1) if m else 2, ensure_ascii=False) + "\n", encoding="utf-8")
+    pkg_json.write_text(_npm_text(pkg_json, pkg_json.read_text(encoding="utf-8"), version), encoding="utf-8")
 
 
 "## Project detection"
@@ -452,7 +462,7 @@ def is_maturin_project(data: dict) -> bool:
 
 def branch(ship: dict = None, path: Path = None) -> str:
     "Resolve the default git branch: configured `branch`, else `origin/HEAD`, else `'main'`."
-    return (ship or {}).get("branch") or git_cmd("symbolic-ref --short refs/remotes/origin/HEAD", path=path).removeprefix("origin/") or "main"
+    return (ship or {}).get("branch") or Git(path or '.').origin_branch or "main"
 
 
 def parse_repo(
@@ -512,10 +522,9 @@ def git_cmd(
     path: Path = None, # Working directory for git (defaults to current working directory)
 ) -> str: # Stripped stdout, or `default`
     "Run `git <cmd>` in `path` and return stripped stdout, falling back to `default` on failure or empty output."
-    try:
-        r = subprocess.run(["git", *shlex.split(cmd)], cwd=path, capture_output=True, text=True, check=True)
-        return r.stdout.strip() or default
-    except Exception: return default
+    try: res = Git(path or '.')(*shlex.split(cmd), mute_errors=True, ok_exit=0)
+    except (OSError, ValueError): return default
+    return (res.stdout.strip() or default) if res else default
 
 
 def gh_url(org: str, proj: str) -> str:
@@ -567,22 +576,29 @@ def project_defaults(
     return res
 
 
+@contextmanager
+def edit_toml(path: Path):
+    "Edit one TOML document, preserving comments. Write the changes on successful exit."
+    doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+    yield doc
+    write_if_changed(path, tomlkit.dumps(doc))
+
+
 def toml_set(
-    p: Path, # Path to the TOML file to update in place
+    p: Path | tomlkit.TOMLDocument, # TOML file or open document from `edit_toml`
     section: str, # Empty for root keys, otherwise a dotted table name (e.g. `"tool.fastship"` or `"project.urls"`)
     items: dict, # Key/value pairs to write into `[section]`
     replace: bool = True, # Overwrite keys that already exist (matched case-insensitively)
 ):
-    "Write `items` into dotted `[section]` of TOML file `p`, preserving comments and formatting."
-    doc = tomlkit.parse(p.read_text(encoding="utf-8"))
-    parts, tbl = section.split(".") if section else [], doc
+    "Set `items` in a dotted TOML section, preserving comments and formatting."
+    if isinstance(p, Path):
+        with edit_toml(p) as doc: return toml_set(doc, section, items, replace)
+    parts, tbl = section.split(".") if section else [], p
     for i,k in enumerate(parts): tbl = tbl.setdefault(k, tomlkit.table(is_super_table=i<len(parts)-1))
     existing = {k.lower(): k for k in tbl}
     for k, v in items.items():
-        if k.lower() in existing:
-            if replace: tbl[existing[k.lower()]] = v
-        else: tbl[k] = v
-    write_if_changed(p, tomlkit.dumps(doc))
+        key = existing.get(k.lower())
+        if replace or key is None: tbl[key or k] = v
 
 
 "## Notebook and package helpers"

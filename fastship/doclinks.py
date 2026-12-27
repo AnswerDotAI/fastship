@@ -323,11 +323,11 @@ def _refresh_modidx(cfg):
     "Use one page inventory for the symbol links and the installed documentation catalog."
     from .llms import page_catalog
     from .pages import SiteFiles
-    from .site import ProjectPages
+    from .site import ProjectPages, Site
     dest, excl = cfg.lib_path, cfg.get('exclude')
     eps = nested_idx(cfg.data, 'project', 'entry-points') or {}
     project = ProjectPages(cfg.root, SiteFiles(cfg.ship_path, excl), dest, excl, cfg.data, cfg.ship)
     if not project.exports and 'fastship' not in eps and not (dest/'_modidx.py').is_file(): return
     settings = modidx_settings(cfg)
-    tree = page_catalog(dest, cfg.ship, project.pages(), project.urls)
+    tree = page_catalog(Site(project.pages(), **cfg.ship), project.urls, dest)
     return write_modidx(dest, _project_syms(project), settings, docs=tree)

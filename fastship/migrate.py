@@ -31,7 +31,7 @@ from fastcore.script import call_parse
 from fastcore.nbio import read_nb, write_nb
 from fastcore.xtras import frontmatter
 from mdhtml import rewrite
-from .config import CFG_FILE, PYPROJ, is_uv_workspace, read_ship_cfg
+from .config import CFG_FILE, PYPROJ, edit_toml, is_uv_workspace, read_ship_cfg
 from .pages import source_files
 from .pydocs import py_fences
 from .site import DEFAULT_OUT
@@ -218,11 +218,11 @@ def migrate_quarto_source(path, procs):
         if convert_quarto_nb(nb, procs, path): write_nb(nb, path)
     else: migrate_md_file(path, procs)
 
-def _find_proj(p:Path) -> Path|None:
-    if (p/PYPROJ).is_file(): return p
-    pp = p.parent/PYPROJ
-    if pp.is_file() and not (p/'.git').exists() and not is_uv_workspace(pp.read_toml()): return p.parent
-    return None
+def _find_proj(p:Path):
+    root = p if (p/PYPROJ).is_file() else p.parent
+    if not (root/PYPROJ).is_file() or (root!=p and (p/'.git').exists()): return
+    doc = tomlkit.parse((root/PYPROJ).read_text(encoding='utf-8'))
+    if root==p or not is_uv_workspace(doc): return root,doc
 
 _NBDEV_KEY_RENAMES = dict(nbs_path='ship-path', doc_path='output', package='lib-path')
 _NBDEV_KEY_DROPS = {'custom_sidebar', 'put_version_in_init', 'conda_requirements', 'conda_user', 'requirements'}
@@ -242,17 +242,19 @@ def migrate_pyproject(
 
     Renames legacy nbdev keys (`nbs_path`, `doc_path`, `package`), drops obsolete keys, and raises `FileExistsError` if `ship.toml` already exists alongside settings to migrate.
     """
-    proj_root = Path(proj_root)
-    pyproj = proj_root/PYPROJ
+    pyproj = Path(proj_root)/PYPROJ
     if not pyproj.is_file(): return False
-    doc = tomlkit.parse(pyproj.read_text(encoding='utf-8'))
+    with edit_toml(pyproj) as doc: return _migrate_project(doc, pyproj.parent, extra_cfg)
+
+def _migrate_project(doc, proj, extra_cfg, source=None):
     tool = doc.get('tool')
     has_nb = isinstance(tool, dict) and 'nbdev' in tool
     eps = nested_idx(doc, 'project', 'entry-points')
     has_ep = isinstance(eps, dict) and 'nbdev' in eps
     if not (has_ep or has_nb or extra_cfg): return False
-    if (has_nb or extra_cfg) and (proj_root/CFG_FILE).is_file():
-        raise FileExistsError(f"Cannot migrate {pyproj} settings while {proj_root/CFG_FILE} already exists")
+    if has_nb or extra_cfg:
+        for folder in {proj,source}:
+            if folder and (folder/CFG_FILE).is_file(): raise FileExistsError(f"Cannot migrate {proj/PYPROJ} settings while {folder/CFG_FILE} already exists")
     if has_ep:
         old_ep = dict(eps.pop('nbdev'))
         fs_ep = eps.setdefault('fastship', tomlkit.table())
@@ -261,7 +263,6 @@ def migrate_pyproject(
         cleaned = _nbdev_settings(tool.pop('nbdev')) if has_nb else {}
         fs_tbl = doc.setdefault('tool', tomlkit.table()).setdefault('fastship', tomlkit.table())
         for k,v in (cleaned | (extra_cfg or {})).items(): fs_tbl.setdefault(k, v)
-    pyproj.write_text(tomlkit.dumps(doc), encoding='utf-8')
     return True
 
 def _convert_sources(path, extra_moves):
@@ -308,26 +309,24 @@ def migrate_quarto(
     """
     p = Path(path).expanduser().absolute()
     if not p.is_dir(): raise NotADirectoryError(p)
-    proj = _find_proj(p)
+    proj, py_data = _find_proj(p) or (None, {})
     root = _quarto_root(p, proj)
-    py_data = (proj/PYPROJ).read_toml() if proj else {}
     qy, ny = root/'_quarto.yml', root/'nbdev.yml'
     has_nb = proj and (ny.is_file() or nested_idx(py_data, 'tool', 'nbdev') is not None)
-    source_cfg = read_ship_cfg(root)[1]
+    source_cfg = read_ship_cfg(root, py_data if root==proj else None)[1]
     project_cfg = read_ship_cfg(proj, py_data)[1] if proj and proj != root else source_cfg
-    cfg = None
+    target = None
     if has_nb:
-        for f in (source_cfg, project_cfg):
-            if f and f.name == CFG_FILE: raise FileExistsError(f"Cannot migrate {proj/PYPROJ} settings while {f} already exists")
         if not (qy.is_file() or ny.is_file()): raise FileNotFoundError(qy)
-        cfg = _nbdev_quarto_cfg(root, proj)
+        if _migrate_project(py_data, proj, _nbdev_quarto_cfg(root, proj), root):
+            target, cfg = proj/PYPROJ, py_data
     elif not (source_cfg or project_cfg):
         if not qy.is_file(): raise FileNotFoundError(qy)
-        cfg = quarto_config(read_quarto_config(qy))
+        if cfg := quarto_config(read_quarto_config(qy)): target = root/CFG_FILE
 
+    if target: text = tomlkit.dumps(cfg)
     moves = {} if has_nb and not qy.is_file() else _convert_sources(root, extra_moves)
-    if has_nb: migrate_pyproject(proj, cfg)
-    elif cfg: (root/CFG_FILE).write_text(tomlkit.dumps(cfg), encoding='utf-8')
+    if target: write_if_changed(target, text)
     return moves
 
 "## Command line"

@@ -13,10 +13,9 @@ ship-pages --runner macos-latest
 import importlib.resources, json
 
 from fastcore.utils import *
-from fastcore.project import project_root
 from fastcore.script import call_parse
 
-from .config import find_pkg_path, gh_only, project_type, toml_set
+from .config import edit_toml, get_config, project_type, toml_set
 from .release import _gh_api
 
 __all__ = ["ship_pages", "docs_workflow", "fastws_docs_install"]
@@ -65,15 +64,16 @@ async def ship_pages(
     Creates `.github/workflows/docs.yml` only when absent. To change the runner of an existing workflow, edit that file. Enables GitHub Pages with `build_type="workflow"` (updating existing legacy Pages sites on HTTP 409), sets the repository homepage, fills `[project.urls].Documentation` if unset, and adds `[project.entry-points.fastship]` for Python packages.
     """
     from ghapi.core import APIError
-    root, data, pyproj = project_root()
+    cfg = get_config()
+    root, data = cfg.root, cfg.data
     gh = _gh_api(token=token, root=root)
-    skip_install = not data or nested_idx(data, "tool", "maturin", "bindings") == "bin" or gh_only(root, data)
+    skip_install = cfg.gh_only or nested_idx(data, "tool", "maturin", "bindings") == "bin"
     wf = root / DOCS_WORKFLOW
     if not wf.exists():
         rust = not skip_install and project_type(root, data) == "rust"
         install = "" if skip_install else None
         if rust and "fastws.build_backend" in (nested_idx(data, "build-system", "build-backend") or ""):
-            install = fastws_docs_install(nested_idx(data, "project", "name") or root.name)
+            install = fastws_docs_install(cfg.lib_name)
         wf.mk_write(docs_workflow(rust=rust, install=install, runner=runner))
     try: pages = await gh.repos.create_pages_site(build_type="workflow")
     except APIError as e:
@@ -81,10 +81,10 @@ async def ship_pages(
         await gh.repos.update_information_about_pages_site(build_type="workflow")
         pages = await gh.repos.get_pages()
     await gh.repos.update(homepage=pages.html_url)
-    if pyproj is not None: toml_set(pyproj, "project.urls", {"Documentation": pages.html_url.rstrip("/") + "/"}, replace=False)
-    if pyproj is not None and not skip_install:
-        try: pkg = find_pkg_path(root, data).name
-        except FileNotFoundError: pkg = None
-        if pkg: toml_set(pyproj, "project.entry-points.fastship", {pkg: f"{pkg}._modidx:d"}, replace=False)
+    if cfg.pyproject:
+        with edit_toml(cfg.pyproject) as doc:
+            toml_set(doc, "project.urls", {"Documentation": pages.html_url.rstrip("/") + "/"}, replace=False)
+            if not skip_install and cfg.pkg_path.is_dir():
+                toml_set(doc, "project.entry-points.fastship", {cfg.pkg: f"{cfg.pkg}._modidx:d"}, replace=False)
     print(f"GitHub Pages enabled: {pages.html_url}")
     return pages.html_url
