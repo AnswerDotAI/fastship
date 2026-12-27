@@ -298,7 +298,7 @@ def _module_spec(name, py, mod, pkg_name, api_dir, existing, excl):
     page = Page(rel.as_posix(), '', meta=snake_keys(doc.fm), has_body=True)
     if page.dest in existing or any(_excluded(p.as_posix(), excl) for p in (rel, *rel.parents)): return
     page.module_doc = doc
-    return name, py, page
+    return page
 
 
 def py_page_specs(
@@ -309,15 +309,15 @@ def py_page_specs(
     data: dict = None, # Optional parsed `pyproject.toml` mapping
     api_dir: str = None, # Default directory for `.py` pages (`""` for root; defaults to `api-dir` config or `"api"`)
     pages: list = None, # Discovered pages instead of scanning `docs_dir`
-) -> tuple[list, dict, dict]: # `(specs, mod_pages, mod_urls)`, with `(module, py_path, page)` per spec
+) -> dict: # Module name to (relative Python source path, Page), including hand-written pages
     "Discover uncovered and covered `.py` modules and their page frontmatter via AST without importing package code."
     root = Path(root).expanduser().resolve()
     if data is None: data = (root/'pyproject.toml').read_toml() if (root/'pyproject.toml').is_file() else {}
     if pkg_path is None:
         try: pkg_path = find_pkg_path(root, data)
-        except FileNotFoundError: return [], {}, {}
+        except FileNotFoundError: return {}
     pkg_path = Path(pkg_path).expanduser().resolve()
-    if not pkg_path.is_dir(): return [], {}, {}
+    if not pkg_path.is_dir(): return {}
     if pages is None:
         from .pages import discover_pages
         pages = discover_pages(docs_dir, exclude=excl)
@@ -329,9 +329,6 @@ def py_page_specs(
     skills = {v.split(':')[0] for v in (nested_idx(data, 'project', 'entry-points', 'pyskills') or {}).values()}
     if api_dir is None: api_dir = read_ship_cfg(root, data)[0].get('api_dir', 'api')
     skip = covered.keys() | (skills - {pkg_name})
-    specs = [s for nm,(py,m) in sources.items() if nm not in skip and (s := _module_spec(nm, py, m, pkg_name, api_dir, existing, excl))]
-    specs.sort(key=lambda s: (_order_tuple(s[2].meta.get('order'), float('inf')), s[0]))
-    modules = {m:page for m,_,page in specs} | covered
-    mod_pages = {m:(Path(page.dest).as_posix(), sources[m][0].relative_to(root).as_posix()) for m,page in modules.items()}
-    urls = {m:Path(rel).with_suffix('.md').as_posix() for m,(rel,_) in mod_pages.items()}
-    return specs, mod_pages, urls
+    auto = {nm:p for nm,(py,m) in sources.items() if nm not in skip and (p := _module_spec(nm, py, m, pkg_name, api_dir, existing, excl))}
+    modules = dict(sorted(auto.items(), key=lambda o: (_order_tuple(o[1].meta.get('order'), float('inf')), o[0]))) | covered
+    return {nm:(sources[nm][0].relative_to(root).as_posix(), page) for nm,page in modules.items()}

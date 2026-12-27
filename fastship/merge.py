@@ -37,8 +37,7 @@ def unpatch(s:str):
     return ''.join(r1+[last]), ''.join(r2+[last]), c1b, c2b
 
 # %% #35ff58e3
-def _make_md(code): return [dict(source=f'`{code}`', cell_type="markdown", metadata={})]
-def _make_conflict(a,b, branch1, branch2): return _make_md(f'{_BEG} {branch1}') + a + _make_md(_MID) + b + _make_md(f'{_END} {branch2}')
+def _make_md(code): return mk_cell(f'`{code}`', 'markdown')
 
 def _merge_cells(a, b, brancha, branchb, theirs):
     def _k(cs): return [(c.cell_type,c.source) for c in cs]
@@ -46,8 +45,9 @@ def _merge_cells(a, b, brancha, branchb, theirs):
     for tag,i,j,k,l in SequenceMatcher(None, _k(a), _k(b)).get_opcodes():
         if tag=='equal': res += b[k:l] if theirs else a[i:j]
         else:
-            res += _make_conflict(a[i:j], b[k:l], brancha, branchb)
+            res += [_make_md(f'{_BEG} {brancha}'), *a[i:j], _make_md(_MID), *b[k:l], _make_md(f'{_END} {branchb}')]
             conflict = True
+    repair_cell_ids(res)
     return res,conflict
 
 # %% #cc492d30
@@ -66,8 +66,7 @@ def ship_fix(
     a,b,branch1,branch2 = unpatch(nbtxt)
     ac,bc = dict2nb(loads(a)),dict2nb(loads(b))
     dest = bc if theirs else ac
-    cells,conflict = _merge_cells(ac.cells, bc.cells, branch1, branch2, theirs=theirs)
-    dest.cells = cells
+    dest.cells,conflict = _merge_cells(ac.cells, bc.cells, branch1, branch2, theirs=theirs)
     write_nb(dest, ifnone(outname, nbname))
     if not noprint: print("One or more conflict remains in the notebook, please inspect manually." if conflict else "Successfully merged conflicts!")
     return conflict

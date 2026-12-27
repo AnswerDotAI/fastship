@@ -19,7 +19,7 @@ from fastcore.pyparse import parse_py_file
 from fastcore.script import call_parse
 from pyskills.core import _first_para, _mod_docstr, norm_docs, render_docs
 
-from .config import _index_mdoc, _parse_order, docs_base_url, get_config, page_nm, ship_src_dir
+from .config import _index_mdoc, _parse_order, docs_base_url, get_config, page_nm
 from .pydocs import py_frontmatter
 
 __all__ = ['doc_meta', 'docs_tree', 'parse_skill', 'pkg_llms', 'project_llms', 'llms_cli']
@@ -144,32 +144,22 @@ def docs_tree(
     root: str | Path, # Project or site root directory
     docs_dir: str | Path = None, # Content directory (`ship/`, `nbs/`, `docs/`, or `.`)
     *,
-    mod_urls: dict = None, # Optional `{module: rel_url}` map
+    discovered: tuple = None, # (pages, module URLs) from SiteSource.discover instead of scanning docs_dir
     url_fn: callable = None, # Maps HTML dest path to published Markdown URL (defaults to `.md`)
-    pages: list = None, # Optional pre-discovered `Page` objects (skips rescanning `docs_dir`)
     sidebar_links: list = None, # Optional explicit reading order overriding site config
     llms_exclude: list | set = None, # Optional section/path names excluded from `llms.txt`
     llms_extra: dict = None, # Optional `{section: [mod | [title, href[, desc]], ...]}` entries appended to `llms.txt`
     settings: dict = None, # Optional site settings dict for the sidebar
 ) -> dict:
     "Resolve project docs into `{section: items | {desc?, items?, Sub: ...}}` from the single site reading order."
-    from .site import SiteSource, discover_project_pages
-    src = SiteSource(root) if pages is None or settings is None else None
+    from .site import SiteSource
+    src = SiteSource(root) if discovered is None or settings is None else None
     ship = src.ship if settings is None else settings
-    if pages is None:
-        if docs_dir: ddir = Path(docs_dir).expanduser().resolve()
-        elif settings is not None and src.work_dir == src.root: ddir = ship_src_dir(src.root, ship)
-        else: ddir = src.docs
-        if src.proj:
-            pages, urls = discover_project_pages(src.proj, ddir, src.pkg, ship.get('exclude'), src.data, ship)
-            mod_urls = ifnone(mod_urls, urls)
-        else:
-            from .pages import discover_pages
-            pages = discover_pages(ddir, exclude=ship.get('exclude'))
+    if discovered is None: discovered = src.discover(docs_dir, settings)
     if sidebar_links is not None: ship = ship | {'sidebar_links': sidebar_links}
     if llms_extra is not None: ship = ship | {'llms_extra': llms_extra}
     excl = _exclusions(ifnone(llms_exclude, ship.get('llms_exclude')))
-    return _catalog(pages, mod_urls, ship, excl, url_fn or _href_md)
+    return _catalog(*discovered, ship, excl, url_fn or _href_md)
 
 
 """## Building `llms.txt`
@@ -241,8 +231,7 @@ def project_llms(
     ship_path: str | Path = None, # Optional content directory override (defaults to `cfg.ship_path`)
     *,
     pkg_path: str | Path = None, # Optional package directory override
-    pages: list = None, # Optional pre-built `Page` list
-    mod_urls: dict = None, # Optional pre-computed `{module: rel_url}` map
+    discovered: tuple = None, # (pages, module URLs) from discover_project_pages instead of scanning the project
     ship: dict = None, # Optional parsed fastship settings dict
 ) -> tuple[dict[str, str], dict | None]: # `({filename: content}, docs_for_modidx)`
     "Build the project's `llms.txt` and `llms-*.txt` files in memory from the single page list."
@@ -251,12 +240,11 @@ def project_llms(
     ddir = Path(ship_path).expanduser().resolve() if ship_path else cfg.ship_path
     if pkg_path is not None: pkg_path = Path(pkg_path).expanduser().resolve()
     elif cfg.pkg_path and cfg.pkg_path.is_dir(): pkg_path = cfg.pkg_path
-    if pages is None or mod_urls is None:
+    if discovered is None:
         from .site import discover_project_pages
-        found, urls = discover_project_pages(cfg.root, ddir, pkg_path, set(L(ship.get('exclude'))), data, ship)
-        pages, mod_urls = ifnone(pages, found), ifnone(mod_urls, urls)
+        discovered = discover_project_pages(cfg.root, ddir, pkg_path, ship.get('exclude'), data, ship)
     url = docs_base_url(cfg.root, data, ship) if base_url is None else base_url
-    return _page_llms(cfg.root, ddir, pkg_path, ship | dict(site_url=url, description=cfg.description), pages, mod_urls)
+    return _page_llms(cfg.root, ddir, pkg_path, ship | dict(site_url=url, description=cfg.description), *discovered)
 
 
 def page_catalog(pkg_path, ship, pages, mod_urls):

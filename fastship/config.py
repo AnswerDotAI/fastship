@@ -503,7 +503,7 @@ def repo_branch(root: str | Path, data: dict = None, ship: dict = None) -> str:
 def repo_blob_base(root: str | Path, data: dict = None, ship: dict = None) -> str:
     "Return the GitHub blob base URL (`https://github.com/owner/repo/blob/branch/`), or `''` when unresolved."
     owner, repo = repo_slug(root, data)
-    return f"https://github.com/{owner}/{repo}/blob/{repo_branch(root, data, ship)}/" if owner and repo else ""
+    return f"{gh_url(owner,repo)}/blob/{repo_branch(root, data, ship)}/" if owner and repo else ""
 
 
 def git_cmd(
@@ -663,10 +663,10 @@ def _doc_literal(text):
 def _set_init_mdoc(txt: str, intro: str, desc: str) -> str | None:
     if not intro: return None
     m = parse_py(txt)
-    rest = txt[m.src.offsets[m.doc_end_lineno]:]
-    mdoc = "\n\n".join(filter(None, [desc, intro]))
-    res = _doc_literal(mdoc) + '\n'
-    return res + "\n" + rest.lstrip("\n") if rest.strip() else res
+    doc = _doc_literal("\n\n".join(filter(None, [desc, intro])))
+    if not m.doc_node: return doc + ("\n\n" + txt if txt else "\n")
+    start,end = m.src.span(m.node.body[0])
+    return txt[:start] + doc + txt[end:]
 
 
 def update_init_mdoc(path: str | Path = None, desc: str = None):
@@ -682,7 +682,8 @@ def update_init_mdoc(path: str | Path = None, desc: str = None):
     assert intro == "Intro para.\n\nMeta intro.\n\n```python\nprint(1)\n```"
     s = _set_init_mdoc('__version__ = "1.0"\n', intro, "Test\u2028pkg")
     assert s == f'"""Test\u2028pkg\n\n{intro}"""\n\n__version__ = "1.0"\n'
-    assert _set_init_mdoc('("Doc.\u2028More."\n)\n__version__ = "1.0"\n', "Updated.", "Test pkg") == '"""Test pkg\n\nUpdated."""\n\n__version__ = "1.0"\n'
+    src = '# Copyright\n("Doc.\u2028More."\n); from .core import x\n'
+    assert _set_init_mdoc(src, "Updated.", "Test pkg") == '# Copyright\n"""Test pkg\n\nUpdated."""; from .core import x\n'
     assert _set_init_mdoc('"""Hand written."""\n\n__version__ = "1.0"\n', "", "Test pkg") is None
     for text in ('print("""hello""")', 'Use "done"', r'Print \n', 'Line break\\'):
         assert parse_py(_set_init_mdoc("", text, "")).doc == text

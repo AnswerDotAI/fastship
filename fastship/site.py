@@ -320,6 +320,15 @@ class SiteSource:
         "Resolve the site's output directory against its sources and project root"
         return resolve_output(self.docs, out or self.ship.get('output') or self.work_dir/DEFAULT_OUT, self.proj, (self.pkg,))
 
+    def discover(self, docs_dir=None, settings=None):
+        "Return the pages and module URLs for this project or standalone site without rendering."
+        ship = self.ship if settings is None else settings
+        if docs_dir: ddir = Path(docs_dir).expanduser().resolve()
+        elif self.work_dir == self.root and ('ship_path' in ship or 'ship-path' in ship): ddir = ship_src_dir(self.root, ship)
+        else: ddir = self.docs
+        if self.proj: return discover_project_pages(self.proj, ddir, self.pkg, ship.get('exclude'), self.data, ship)
+        return discover_pages(ddir, exclude=ship.get('exclude')), {}
+
 # %% #6e277ec6
 def _synth_proj_pages(proj, r, pages, settings, md=None):
     if not any(p.dest == 'index.html' for p in pages):
@@ -337,13 +346,15 @@ class ProjectPages:
         from fastship.pydocs import py_page_specs
         self.inputs, self.proj, self.settings = inputs, Path(proj).expanduser().resolve(), settings
         self.exports = notebook_exports(pkg_path, inputs) if pkg_path else {}
-        self.specs, self.modules, urls = py_page_specs(self.proj, pkg_path, pages=inputs.pages, excl=excl, data=data,
-            api_dir=settings.get('api_dir')) if pkg_path else ([], {}, {})
-        self.urls = {m:Path(dest).with_suffix('.md').as_posix() for m,(dest,_,_) in self.exports.items()} | urls
+        self.modules = py_page_specs(self.proj, pkg_path, pages=inputs.pages, excl=excl, data=data,
+            api_dir=settings.get('api_dir')) if pkg_path else {}
+        self.auto = [page for _,page in self.modules.values() if page.module_doc]
+        dests = {m:dest for m,(dest,_,_) in self.exports.items()} | {m:p.dest for m,(_,p) in self.modules.items()}
+        self.urls = {m:Path(dest).with_suffix('.md').as_posix() for m,dest in dests.items()}
 
     def pages(self):
         "All selected pages, including API pages and synthetic indexes."
-        pages = self.inputs.pages + [page for _,_,page in self.specs]
+        pages = self.inputs.pages + self.auto
         _synth_proj_pages(self.proj, self.proj, pages, self.settings)
         return pages
 
@@ -378,7 +389,7 @@ def _proj_setup(src:SiteSource, settings, inputs, nbproc=None, mdproc=None):
     if nbproc is None and inputs.notebooks:
         proc = DocProc(local_libs=libs, extra=extra)
     lookup = DocLookup(strip_libs=libs or None, local_libs=libs, extra=extra) if (libs or extra) else None
-    auto = [(page.rel, page.module_doc.render(lookup)) for _,_,page in project.specs]
+    auto = [(page.rel, page.module_doc.render(lookup)) for page in project.auto]
     def md(txt, rel):
         if not (proc and rel.endswith('.ipynb')): txt = _linkify_md(txt, lookup)
         return mdproc(txt, rel) if mdproc else txt
@@ -801,13 +812,11 @@ def render_page(
     actions = [A('View as Markdown', cls='page-markdown', href=relhref(pg.dest, str(Path(pg.dest).with_suffix('.md'))))]
     if pg.dest == 'index.html' and 'llms.txt' in assets: actions.append(P('LLM-optimized ', A('llms.txt', href='llms.txt'), cls='page-llms'))
     content = (None if custom else doc.header(self.listing_href(pg)), rend)
-    # `toc_depth` counts the page title's level, as Quarto does, and the table of contents starts below it
-    side, label = (self.categories_nav(pg), 'Categories') if 'listing' in pg.meta else (
-        trim_toc(rend.toc, o.toc_depth-1) if o.toc else None, 'On this page')
+    side, label = (self.categories_nav(pg), 'Categories') if 'listing' in pg.meta else (rend.toc if o.toc else None, 'On this page')
     body = to_xml(page_body(self.header(pg), self.navigation(pg), content, side, label, self.settings.get('footer', ''), custom,
-        actions=actions, full=o.page_layout=='full', discoverable=self.discoverable(pg)), indent=False)
+        actions=actions, full=o.page_layout=='full', discoverable=self.discoverable(pg), toc_depth=o.toc_depth), indent=False)
     t = o.pagetitle or (f'{pg.title} - {self.settings.title}' if self.settings.get('title') else pg.title)
-    return html_page(body, title=t, head=self.page_head(pg, t, rend.html, head)), doc, lk.missing
+    return html_page(body, title=t, hl=kwargs.get('hl','spans'), head=self.page_head(pg, t, rend.html, head)), doc, lk.missing
 
 # %% #e48c90d8
 @patch
@@ -853,7 +862,8 @@ def build(
     generated = self._generated(pages)
     shutil.rmtree(out, ignore_errors=True)
     if unk := unknown_keys(self.settings, SITE_KEYS | SHIP_KEYS): warnings.warn(f"Fastship ignores these settings: {', '.join(unk)}")
-    kwargs.setdefault('code_wrap', partial(code_wrap, highlight=hl) if (hl := _load_highlight(self.settings.get('highlight'))) else code_wrap)
+    kwargs.setdefault('code_wrap', code_wrap)
+    kwargs.setdefault('highlight', _load_highlight(self.settings.get('highlight')))
     assets, miss = self.assets | generated.keys(), {}
     for pg in pages:
         html, doc, m = self.render_page(pg, assets=assets, head=head, **kwargs)

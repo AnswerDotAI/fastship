@@ -102,7 +102,7 @@ def test_notebook_starter_exports(tmp_path):
     assert parse_py_file(index).literals['docs'] == {}
     assert 'demo_zig.core' not in project_llms(root)[0]['llms.txt']
     home = Page('index.md', '# Overview')
-    assert 'demo_zig.core' in project_llms(root, ship={}, pages=[home], mod_urls={})[0]['llms.txt']
+    assert 'demo_zig.core' in project_llms(root, ship={}, discovered=([home],{}))[0]['llms.txt']
     toml_set(root/'pyproject.toml', 'tool.fastship', {'exclude':['00_core.ipynb']})
     ship_export(root)
     assert 'demo_zig.core.hello' not in index.read_text()
@@ -148,11 +148,11 @@ def test_py_page_placement_and_order(tmp_path):
     assert not unknown_keys(cfg, SITE_KEYS | SHIP_KEYS) and not any(unknown_keys(p.meta, PAGE_KEYS) for p in pages)
     top = [o.nm for o in Site(pages, **cfg).sections if hasattr(o, 'nm')]
     assert top == ['index', 'aio', 'diff', 'docments'] and not any(p.rel == 'api/index.md' for p in pages)
-    assert docs_tree(ship) == docs_tree(tmp_path) == docs_tree(ship, pages=pages, mod_urls=urls)
+    assert docs_tree(ship) == docs_tree(tmp_path) == docs_tree(ship, discovered=(pages,urls))
     (pkg/'diff.py').write_text('"""Text diffs."""\n# - dir:\n# - order: 3d\ndef f(): return 1\n')
-    assert py_page_specs(tmp_path, pkg, docs_dir=ship, api_dir='api')[2]['demo.diff'] == 'diff.md'
+    assert py_page_specs(tmp_path, pkg, docs_dir=ship, api_dir='api')['demo.diff'][1].dest == 'diff.html'
     (ship/'03d_diff.md').write_text('# Existing')
-    assert 'demo.diff' not in py_page_specs(tmp_path, pkg, docs_dir=ship, api_dir='api')[2]
+    assert 'demo.diff' not in py_page_specs(tmp_path, pkg, docs_dir=ship, api_dir='api')
     (ship/'guide.md').write_text('---\nmodule: demo.diff\n---\n')
     pages, urls = discover_project_pages(tmp_path, ship, pkg, excl=['03*.md','guide.md','ref/*.md'], settings=cfg)
     assert urls == {'demo.custom':'guides/notes.md', 'demo.diff':'diff.md'} and 'diff.html' in pages.attrgot('dest')
