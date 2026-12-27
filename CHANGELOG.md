@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.49
+
+### New Features
+
+- Share site navigation with documentation catalogs and update npm versions by field ([#101](https://github.com/AnswerDotAI/fastship/pull/101)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.48
 
 ### New Features
