@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.50
+
+### New Features
+
+- Create the docs workflow in ship-pages and show both sides of long edits ([#102](https://github.com/AnswerDotAI/fastship/pull/102)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.49
 
 ### New Features
