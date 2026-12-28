@@ -1,6 +1,6 @@
 import os, re, shlex, subprocess, sys
 from fastcore.nbio import new_nb, write_nb
-from fastship.diff_core import render_file_diff, render_source_diff
+from fastcore.diff import render_file_diff, render_source_diff
 
 
 def test_long_line_changes():
@@ -10,16 +10,16 @@ def test_long_line_changes():
     for color in (False, True):
         result = render_source_diff(old, new, maxlen=80, color=color)
         visible = re.sub(r'\x1b\[[\d;]*m', '', result)
+        _,removed,added = visible.splitlines()
         assert all(len(line)<=80 for line in visible.splitlines())
-        assert 'green' in result and 'blue' in result and 'word0 ' not in result
-        assert '…[' in result and ' new' not in result
-        if color: assert '\x1b[31;9mgreen\x1b[0m' in result and '\x1b[32mblue\x1b[0m' in result
-        else: assert '[-green-]{+blue+}' in result
+        assert removed.startswith('-…[') and 'green' in removed
+        assert added.startswith('+…[') and 'blue' in added
+        assert 'word0 ' not in result and ' new' not in result
     full = render_source_diff(old, new, maxlen=0)
     assert 'word0 ' in full and '[-old-]{+new+}' in full
-    before,after = 'a'*22,'b'*22
-    result = render_source_diff(prefix+before+' '+tail, prefix+after+' '+tail, maxlen=80)
-    assert f'[-{before}-]{{+{after}+}}' in result
+    # Past the token limit for word matching, both excerpts must still show the edit.
+    result = render_source_diff(prefix*10+'green', prefix*10+'blue', maxlen=80)
+    assert 'green' in result and 'blue' in result
 
 
 def test_final_newline():
@@ -64,8 +64,8 @@ def test_git_driver(tmp_path):
     nb.cells[0].source = '#| export\nx=100'
     write_nb(nb, nb_path)
     result = git('diff')
-    assert '[-green-]{+blue+}' in result
-    assert all(len(line)<=80 for line in result.splitlines() if line.startswith('!'))
+    assert 'green notebook.' in result and 'blue notebook.' in result
+    assert all(len(line)<=80 for line in result.splitlines() if line.startswith(('!', '-', '+')))
     assert '-#| export\n+#| exports' in result and '## modified' in result and '[export]' in result
     assert '[-1-]{+100+}' in result
     git('add', '.')
