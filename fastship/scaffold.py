@@ -20,8 +20,7 @@ from pathlib import Path
 from fastcore.all import *  # Path, nested_idx, call_parse, CliError, write_if_changed, ...
 
 from .config import (DEFAULT_LABEL_GROUPS, edit_toml, get_config, read_ship_cfg,
-    gh_url, git_cmd, is_maturin_project, pages_url, project_type, toml_set, write_npm_version)
-from .ghpages import DOCS_WORKFLOW, docs_workflow, fastws_docs_install
+    gh_url, git_cmd, is_maturin_project, project_type, toml_set, write_npm_version)
 from .release import CHANGELOG_TMPL, _build_dist
 
 _NEW_VERSION = "0.1.0"
@@ -57,7 +56,6 @@ def _scaffold(root: Path, files: dict, force: bool, *cmds: str) -> Path:
         shutil.rmtree(root)
     files = {"LICENSE": _read_asset("LICENSE"), ".gitignore": _template_gitignore(), **files}
     for name, text in files.items(): (root / name).mk_write(text)
-    if DOCS_WORKFLOW in files: cmds = (*cmds, "ship-pages  # Run once after adding a GitHub remote")
     print(f"Created {root}")
     print(f"Next:\n  cd {root}")
     for o in cmds: print(f"  {o}")
@@ -104,7 +102,7 @@ def _pyproject(proj, pkg, desc, gh_org, nb, kind) -> str:
     project = dict(name=proj, description=desc, readme="README.md", authors=[author], dependencies=[])
     project["requires-python"] = ">=3.11"
     project["entry-points"] = dict(fastship={pkg: f"{pkg}._modidx:d"})
-    project["urls"] = dict(Homepage=url, Documentation=pages_url(gh_org, proj), Repository=url, Issues=f"{url}/issues")
+    project["urls"] = dict(Homepage=url, Repository=url, Issues=f"{url}/issues")
     tool = {}
     if kind=="maturin":
         requires,backend = [_MATURIN_REQ, _FASTWS_REQ],"fastws.build_backend"
@@ -457,12 +455,13 @@ def ship_new(
     desc = description or _DEFAULT_DESCS[kind]
     proj, pkg = _names(name, package)
     target = Path(path) / proj
+    pages = "ship-pages  # Run once after adding a GitHub remote"
 
     if kind == "site":
         home = _starter_nbs(proj, desc, site=True) if nb else {
             "ship/index.md": f"---\ntitle: {json.dumps(proj)}\ndescription: {json.dumps(desc, ensure_ascii=False)}\n---\n\nWelcome to **{proj}**.\n"}
         ship_toml = tomlkit.dumps(dict(title=proj, description=desc))
-        return _scaffold(target, {"ship.toml": ship_toml, DOCS_WORKFLOW: docs_workflow(install=""), **home}, force, "ship-preview")
+        return _scaffold(target, {"ship.toml": ship_toml, **home}, force, "ship-preview", pages)
 
     files = {".github/workflows/ci.yml": _read_asset(f"templates/ci-{kind}.yml").replace("__PROJ__", proj)}
     if kind == "crate":
@@ -473,10 +472,8 @@ def ship_new(
             "README.md": _template_crate_readme(proj, desc, test)}, force, test)
 
     commands = [_PIP_DEV]
-    rust = kind=="maturin"
     if nb: files |= _starter_nbs(proj, desc)
-    files |= {"pyproject.toml": _pyproject(proj, pkg, desc, gh_org, nb, kind),
-        DOCS_WORKFLOW: docs_workflow(rust=rust, install=fastws_docs_install(proj) if rust else None)}
+    files["pyproject.toml"] = _pyproject(proj, pkg, desc, gh_org, nb, kind)
 
     if kind == "python":
         files |= {
@@ -486,7 +483,7 @@ def ship_new(
             f"{pkg}/__init__.py": _template_init(desc)}
         if nb: commands.append("ship-export")
         test = "ship-test"
-    elif rust:
+    elif kind=="maturin":
         test, build = "cargo test --release && cargo develop && ship-test", "ship-rs-build"
         files |= {
             "Cargo.toml": _template_cargo_toml(proj, pkg, desc, gh_org),
@@ -512,7 +509,7 @@ def ship_new(
             "README.md": _template_zig_readme(proj, desc, test, build),
             "DEV.md": _template_zig_dev(test, build),
             "MANIFEST.in": _template_manifest("include build_lib.py", "include setup.py", "recursive-include src *.zig", f"recursive-exclude {pkg}/_lib *")}
-    return _scaffold(target, files, force, *commands, test)
+    return _scaffold(target, files, force, *commands, test, pages)
 
 
 @call_parse

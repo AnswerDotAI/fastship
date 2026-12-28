@@ -18,8 +18,7 @@ from typing import Annotated
 from fastgit import Git
 from fastcore.nbio import *
 from .doclinks import nbglob
-from .diff_core import *
-from fastcore.diff import source_diff
+from fastcore.diff import *
 
 # %% #a8981115
 def read_nb_from_git(
