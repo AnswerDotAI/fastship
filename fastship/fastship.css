@@ -83,6 +83,7 @@
       .header-nav > summary, .site-nav > summary { display: none; }
       .header-nav > nav { max-height: none; overflow: visible; }
       .header-nav > nav > ul { display: flex; flex-wrap: wrap; align-items: center; }
+      .site-tagline + .header-nav > nav > ul::before { content: ""; height: 1em; border-inline-start: 1px solid var(--oct-border); }
       .header-nav > nav > ul > li { position: relative; }
       .header-nav > nav > ul > li > details > ul {
           position: absolute; top: 100%; left: 0; min-width: 12rem; padding: 0.5rem;
@@ -121,9 +122,13 @@
       margin: 0 0 0.35rem; font-weight: 600; line-height: 1.2; text-wrap: balance;
   }
   .title-block .description { margin: 0; font-size: 1.2rem; color: var(--color-muted); line-height: 1.45; }
-  .title-block .title-categories { margin: 0 0 0.75rem; }
-  .title-categories, .listing-categories { display: flex; flex-wrap: wrap; gap: 0.25rem 0.85rem; }
-  .title-category, .listing-category { color: var(--oct-primary); font-size: 0.875rem; text-decoration: none; }
+  .title-block .title-categories { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 0.75rem; }
+  .title-category, .listing-category {
+      display: inline-block; padding: 0.05rem 0.45rem; border-radius: 0.3rem;
+      font-size: 0.8rem; line-height: 1.4; text-decoration: none; color: var(--oct-primary);
+      background: color-mix(in srgb, var(--oct-primary) 10%, var(--oct-bg));
+  }
+  .listing-meta span:has(+ .listing-category) { margin-inline-end: 0.4rem; }
   :is(a.title-category, a.listing-category):hover { text-decoration: underline; }
   .title-block .title-meta { display: flex; flex-wrap: wrap; gap: 0.5rem 3rem; margin: 1.25rem 0 0; }
   .title-block .title-meta dt { margin: 0; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-muted); }

@@ -653,10 +653,11 @@ def render_listing(self:Site, page:Page):
         cat_data = escape('|' + '|'.join(t.strip().lower() for t in cats) + '|')
         author,date = authors(p.meta, links=True),fmt_date(p.meta.get('date'))
         byline = ' · '.join(f'[{v}]{{.listing-{k}}}' for k,v in (('author',author), ('date',date)) if v)
+        tags = ' '.join(f'[{t}](<{cat_hash(t)}>){{.listing-category}}' for t in cats)
+        meta = ' '.join(filter(None, [byline, tags]))
         parts = L([f'## {_link(p)}',
-            f'{byline}\n{{: .listing-meta}}' if byline else None,
-            f'{d}\n{{: .listing-description}}' if d else None,
-            ' '.join(f'[{t}](<{cat_hash(t)}>){{.listing-category}}' for t in cats) + '\n{: .listing-categories}' if cats else None]).filter()
+            f'{meta}\n{{: .listing-meta}}' if meta else None,
+            f'{d}\n{{: .listing-description}}' if d else None]).filter()
         body = '::: {.listing-body}\n' + '\n\n'.join(parts) + '\n:::'
         if img := self.page_image(p, html):
             thumb = f'![{p.title}](<{_img_href(img, p.rel)}>)'
