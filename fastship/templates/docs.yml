@@ -2,8 +2,7 @@ name: Docs
 
 on:
   push:
-    branches: [__BRANCH__]
-  workflow_dispatch:
+    __TRIGGER__
 
 permissions:
   contents: read

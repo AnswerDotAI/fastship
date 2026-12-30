@@ -42,8 +42,11 @@ def test_migrate_quarto_site(tmp_path):
     (root/'.gitignore').write_text('draft.qmd')
     (root/'draft.qmd').write_text('# Draft')
     (root/'_quarto.yml').write_text('project:\n  output-dir: ../_site\nwebsite:\n  title: Demo\n', encoding='utf-8')
+    embed = '<center>\n<blockquote>Post</blockquote>\n<script src="feed.js"></script>\n</center>'
+    example = '```html\n<iframe src="guide.qmd"></iframe>\n```\n\n```{=html}\n<video src="demo.mp4"></video>\n```'
     (root/'guide.qmd').write_text("""---
 subtitle: A guide
+aliases: [/old/path, /kept/, /explicit.html]
 ---
 
 [Notebook](index.ipynb)
@@ -55,7 +58,12 @@ Web note
 ::: {.callout-note title="Heads up"}
 Check links.
 :::
-""", encoding='utf-8')
+
+```{mermaid}
+graph TD
+    A-->B
+```
+""" + f'\n{embed}\n\n{example}\n', encoding='utf-8')
     (root/'exec.qmd').write_text('::: {.callout-note}\n```{python}\n1 + 1\n```\n:::\n', encoding='utf-8')
     code = mk_cell('raise RuntimeError("do not run")')
     code.outputs = [dict(output_type='stream', name='stdout', text='Saved result\n')]
@@ -66,6 +74,9 @@ Check links.
     guide = (root/'guide.md').read_text(encoding='utf-8')
     assert frontmatter(guide)[0]['description'] == 'A guide'
     assert '{{#html}}\nWeb note\n{{/html}}' in guide and '## Heads up\n\nCheck links.' in guide
+    assert frontmatter(guide)[0]['aliases'] == ['/old/path/', '/kept/', '/explicit.html']
+    assert '```mermaid\ngraph TD\n    A-->B\n```' in guide
+    assert f'```{{=html}}\n{embed}\n```' in guide and example in guide
 
     migrated = read_nb(root/'index.ipynb')
     assert migrated.cells[0].source == 'See [Guide](guide.md) and [API](api.md)'
@@ -75,6 +86,7 @@ Check links.
     cfg = tomllib.loads(before)
     assert cfg['title'] == 'Demo' and cfg['output'] == '../_site'
     assert migrate_quarto(root) == {} and (root/'ship.toml').read_text(encoding='utf-8') == before
+    assert (root/'guide.md').read_text(encoding='utf-8') == guide
 
 def test_migrate_extra_moves_and_collisions(tmp_path):
     manifest = tmp_path/'pyproject.toml'

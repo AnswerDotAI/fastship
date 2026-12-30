@@ -9,8 +9,10 @@ Python callers use `migrate_quarto(path)` and receive the source-to-destination 
 `ship-migrate-quarto` handles the mechanical Quarto and `nbdev` conversions in place (commit or back up first):
 
 - Renames static `.qmd` files (without `{python}` fences) to `.md` and updates relative `.qmd` and `.html.md` links to `.md`.
+- Converts `{mermaid}` fences to `mermaid`, wraps HTML embeds in `{=html}` fences, and adds trailing slashes to directory aliases. Review embedded scripts before publishing.
 - Converts `::: {.content-visible when-format=... / unless-format=...}` blocks to `{{#html}}` / `{{#md}}` / `{{^...}}` conditionals and callout `title="..."` attributes to leading `## Title` headings.
 - Moves `subtitle` or legacy `summary` frontmatter keys to `description` and converts leading notebook `raw` YAML frontmatter cells to Markdown.
+- Converts citations and a single local `bibliography: references.bib` in `.md` and `.qmd` files to mdhtml's inline format. Install `mdhtml[bibtex]` first. To convert bibliographies alone, run `ship-clean --bibtex`.
 - Copies basic `_quarto.yml` / `nbdev.yml` settings (`title`, `description`, `site-url`, `favicon`, `open-graph`, `twitter-card`, `image`, `toc`, `toc-depth`, `output`, `math = "dollars"`) into `ship.toml` or `[tool.fastship]`.
 - Migrates `[tool.nbdev]` and `[project.entry-points.nbdev]` in `pyproject.toml` to `fastship` (preserving custom providers and refusing to overwrite an existing `ship.toml`).
 
@@ -19,25 +21,25 @@ Review and update these manually after running `ship-migrate-quarto`:
 - **Layout:** rename `nbs/` or `docs/` to `ship/` (the default source directory), or set explicit `ship-path` in `ship.toml` or `[tool.fastship]`.
 - **Navigation and styling:** port custom Quarto navbars (`nav-links`, `tools`), explicit sidebars (`sidebar-links`), and site stylesheets (`css`, without Bootstrap).
 - **Execution and publishing:** review `.qmd` files with `{python}` fences (Fastship executes `{python}` in `.qmd` at build time and has no Quarto `freeze`), convert disabled fences to plain `python`, and set `draft-mode = "unlinked"` or `exclude` globs where drafts or private files exist.
-- **Quarto-only features:** replace unsupported shortcodes (such as `{{< include >}}`), inline `bibliography` entries (see `mdhtml` citations), merge any Quarto profiles or `_metadata.yml` into directory `index.md` frontmatter, and switch CI workflows to `AnswerDotAI/workflows/ship-docs@master` and `ship-ci@master`.
+- **Quarto-only features:** replace unsupported shortcodes (such as `{{< include >}}`), merge any Quarto profiles or `_metadata.yml` into directory `index.md` frontmatter, and switch CI workflows to `AnswerDotAI/workflows/ship-docs@master` and `ship-ci@master`.
 - **Verify:** run `ship-docs --strict` and `ship-preview`, compare rendered HTML and `.md` pages against the original site, then remove legacy `_quarto.yml` / `nbdev.yml` / `sidebar.yml` files.
 """
 # - order: 15
 # - title: migrate
 
-import os, re, tomlkit, yaml
+import os, re, textwrap, tomlkit, yaml
 from fastcore.utils import *
 from fastcore.script import call_parse
 from fastcore.nbio import read_nb, write_nb
 from fastcore.xtras import frontmatter
-from mdhtml import rewrite
+from mdhtml import blocks, rewrite
 from .config import CFG_FILE, PYPROJ, edit_toml, is_uv_workspace, read_ship_cfg
 from .pages import source_files
 from .pydocs import py_fences
 from .site import DEFAULT_OUT
 
 __all__ = ['repl_qmd_links', 'repl_html_md_links', 'repl_content_visible', 'repl_callout_titles', 'repl_frontmatter_keys',
-    'migrate_md_file', 'parse_quarto_config', 'read_quarto_config', 'quarto_config', 'convert_quarto_nb',
+    'migrate_md_file', 'migrate_bibtex', 'parse_quarto_config', 'read_quarto_config', 'quarto_config', 'convert_quarto_nb',
     'migrate_quarto_source', 'migrate_pyproject', 'migrate_quarto', 'ship_migrate_quarto']
 
 "## Source conversion"
@@ -128,10 +130,41 @@ def repl_callout_titles(s):
     """
     return rewrite(s, dict(panel=_callout_title))
 
-def _dump_fm(fm): return yaml.dump(fm, sort_keys=False, allow_unicode=True, width=10**9)
+_embed = re.compile(r'<(?:iframe|script|style|video|audio|form)\b', re.I)
+
+def _migrate_blocks(s, links):
+    "Rewrite links outside literal blocks, normalize Mermaid fences and keep each HTML embed together."
+    lines = s.splitlines(keepends=True)
+    out, html, pos = [], [], 0
+    for node in blocks(s, nested=True):
+        i,j = node['start'],node['end']
+        if node['type'] in ('code_block', 'raw_block'):
+            out.append(_apply_procs(''.join(lines[pos:i]), links))
+            if node.get('info')=='{mermaid}': lines[i] = lines[i].replace('{mermaid}', 'mermaid', 1)
+            out.extend(lines[i:j])
+            pos = j
+        elif node['type'] in ('paragraph', 'html_block'):
+            # A wrapper, the HTML it contains and the trailing script can parse as separate blocks.
+            while i<j and not lines[i].lstrip().startswith('<'): i += 1
+            if i==j or not lines[j-1].rstrip().endswith('>'): continue
+            if html and not ''.join(lines[html[-1][1]:i]).strip(): html[-1][1] = j
+            else: html.append([i,j])
+    out.append(_apply_procs(''.join(lines[pos:]), links))
+    lines = ''.join(out).splitlines(keepends=True)
+    for i,j in reversed(html):
+        src = ''.join(lines[i:j])
+        if not _embed.search(src): continue
+        pad = re.match(r'[ \t]*', src)[0]
+        lines[i:j] = [textwrap.indent(fenced(textwrap.dedent(src), '{=html}'), pad) + ('\n' if src.endswith('\n') else '')]
+    return ''.join(lines)
+
+def _dump_fm(fm, body):
+    body = body.lstrip('\n')
+    if not fm: return body
+    return f'---\n{yaml.dump(fm, sort_keys=False, allow_unicode=True, width=10**9)}---\n\n{body}'
 
 def repl_frontmatter_keys(s):
-    r"""Move Quarto's `subtitle`, or a legacy `summary`, to `description` unless the page already has a `description`.
+    r"""Move Quarto's `subtitle`, or a legacy `summary`, to `description` if absent, and add a trailing slash to extensionless directory aliases.
 
     Fastship reads Quarto's other frontmatter keys as they are (`toc-depth`, `page-layout`, `categories`) and displays `description` under the title where Quarto displays `subtitle`.
 
@@ -141,9 +174,11 @@ def repl_frontmatter_keys(s):
     ```
     """
     fm,body = frontmatter(s)
-    if not fm or 'description' in fm or not (old := first(k for k in ('subtitle','summary') if k in fm)): return s
-    fm['description'] = fm.pop(old)
-    return f'---\n{_dump_fm(fm)}---\n\n{body.lstrip(chr(10))}'
+    new = fm.copy()
+    if 'description' not in fm and (old := first(k for k in ('subtitle','summary') if k in fm)): new['description'] = new.pop(old)
+    if aliases := fm.get('aliases'):
+        new['aliases'] = [a if a.endswith('/') or Path(a).suffix else a+'/' for a in listify(aliases)]
+    return _dump_fm(new, body) if new!=fm else s
 
 def _apply_procs(txt, procs):
     for p in procs: txt = p(txt)
@@ -155,6 +190,20 @@ def migrate_md_file(path, procs):
     txt = path.read_text(encoding='utf-8')
     new_txt = _apply_procs(txt, procs)
     if new_txt!=txt: path.write_text(new_txt, encoding='utf-8')
+
+def _inline_bibtex(src, s):
+    fm,body = frontmatter(s)
+    bib = fm.pop('bibliography', None)
+    if not isinstance(bib, str) or not bib.endswith('.bib') or '://' in bib: return s
+    from mdhtml.bibtex import bibtex2md
+    return _dump_fm(fm, bibtex2md(body, src.parent/bib))
+
+def migrate_bibtex(path, procs=()):
+    "Apply `procs` then inline local BibTeX references in a Markdown or QMD file, or all such files under a directory."
+    path = Path(path)
+    sources = (path/o for o in source_files(path)) if path.is_dir() else [path]
+    for src in sources:
+        if src.suffix in ('.md','.qmd'): migrate_md_file(src, [*procs, partial(_inline_bibtex, src)])
 
 _WEBSITE_KEYS = ('title', 'site-url', 'favicon', 'description', 'open-graph', 'twitter-card', 'image')
 _HTML_KEYS = ('toc', 'toc-depth')
@@ -216,7 +265,7 @@ def migrate_quarto_source(path, procs):
     if path.suffix == '.ipynb':
         nb = read_nb(path)
         if convert_quarto_nb(nb, procs, path): write_nb(nb, path)
-    else: migrate_md_file(path, procs)
+    else: migrate_bibtex(path, procs)
 
 def _find_proj(p:Path):
     root = p if (p/PYPROJ).is_file() else p.parent
@@ -279,7 +328,7 @@ def _convert_sources(path, extra_moves):
         if src.suffix not in ('.ipynb','.qmd','.md','.txt'): continue
         procs = [_qmd_replacer(src, path, moves), repl_html_md_links]
         if src.suffix=='.txt': migrate_md_file(src, procs)
-        else: migrate_quarto_source(src, procs+[repl_content_visible, repl_callout_titles, repl_frontmatter_keys])
+        else: migrate_quarto_source(src, [partial(_migrate_blocks, links=procs), repl_content_visible, repl_callout_titles, repl_frontmatter_keys])
     for old,new in moves.items(): old.rename(new)
     return moves
 
@@ -337,6 +386,6 @@ def ship_migrate_quarto(
 ):
     """Convert a Quarto or Quarto-nbdev project to Fastship in place; commit or back up first.
 
-    Defaults to the current directory. Navbars, sidebars, drafts, `freeze`, CSS, bibliographies, profiles, and render scripts are left for manual review.
+    Defaults to the current directory. Navbars, sidebars, drafts, `freeze`, CSS, profiles, and render scripts are left for manual review.
     """
     for old, new in migrate_quarto(path).items(): print(f'{old} -> {new}')

@@ -103,16 +103,16 @@ def test_notebook_starter_exports(tmp_path):
     assert 'demo_zig.core' not in project_llms(root)[0]['llms.txt']
     home = Page('index.md', '# Overview')
     assert 'demo_zig.core' in project_llms(root, ship={}, discovered=([home],{}))[0]['llms.txt']
-    toml_set(root/'pyproject.toml', 'tool.fastship', {'exclude':['00_core.ipynb']})
+    toml_set(root/'pyproject.toml', 'tool.fastship', {'math':'dollars', 'exclude':['00_core.ipynb']})
     ship_export(root)
     assert 'demo_zig.core.hello' not in index.read_text()
     ship_readme(root)
     intro = root/'index.ipynb'
     nb = read_nb(root/'ship/index.ipynb')
-    nb.cells[-1].source += '\n\nProject introduction.'
+    nb.cells[-1].source += '\n\nProject introduction: $x^2$.'
     write_nb(nb, intro)
     ship_export(intro)
-    assert 'Project introduction.' in (root/'README.md').read_text()
+    assert 'Project introduction: $x^2$.' in (root/'README.md').read_text()
 
 
 def test_native_site_defaults(tmp_path):
@@ -131,6 +131,24 @@ def test_native_site_defaults(tmp_path):
     guide = ship_new('guide', kind='site', description=desc, path=tmp_path)
     assert SiteSource(guide).ship['description'] == desc
 
+
+def test_blog_llms(tmp_path):
+    (tmp_path/'ship.toml').write_text('title = "News"\ndescription = "Weekly"\nsite-url = "https://site.test/"\nsidebar = false\ndraft-mode = "unlinked"')
+    src = tmp_path/'ship'
+    (src/'index.md').mk_write('---\nlisting:\n  contents: posts\n---')
+    (src/'about.md').mk_write('# About')
+    (src/'posts/a.md').mk_write('---\ntitle: First\ndate: 2026-01-01\ndescription: Intro\n---')
+    (src/'posts/b/index.md').mk_write('---\ntitle: Next\ndate: 2026-01-02\n---\nFirst *paragraph*.\n\nEnd.')
+    (src/'posts/draft.md').mk_write('---\ndraft: true\n---\nHidden')
+    out = tmp_path/'_docs'
+    Site.from_dir(tmp_path).build(out)
+    txt = (out/'llms.txt').read_text()
+    assert txt.startswith('# News\n\n> Weekly') and 'draft.md' not in txt and 'about.md' in txt
+    assert txt.index('[Next](https://site.test/posts/b/index.md): First paragraph.') < txt.index('[First](https://site.test/posts/a.md): Intro')
+    assert project_llms(tmp_path)[0]['llms.txt'] == txt
+    (src/'llms.txt').write_text('Handwritten')
+    Site.from_dir(tmp_path).build(out)
+    assert (out/'llms.txt').read_text() == 'Handwritten'
 
 def test_py_page_placement_and_order(tmp_path):
     (tmp_path/'pyproject.toml').write_text('[project]\nname = "demo"\nversion = "0.1.0"\n[tool.fastship]\napi-dir = ""\nllms-exclude = ["docments"]\n')

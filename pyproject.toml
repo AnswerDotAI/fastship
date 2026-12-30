@@ -27,7 +27,7 @@ dependencies = [
   "fastcore>=2.3.46",
   "fastgit>=0.1.9",
   "ghapi>=2.1.9",
-  "mdhtml[fill,hl]>=0.2.4",
+  "mdhtml[fill,hl]>=0.3.0",
   "packaging",
   "pagefind[bin]",
   "pyskills>=0.0.59",

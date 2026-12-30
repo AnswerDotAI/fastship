@@ -138,15 +138,18 @@ def _ship_clean(nb, cfg, clear_all=None, repair=True, to_meta=None):
 
 @call_parse
 def ship_clean(
-    fname:str=None, # Notebook file or directory to clean (defaults to `config.ship_path`)
+    fname:str=None, # File or directory to clean (defaults to `config.ship_path`)
     clear_all:bool=False, # Remove cell outputs and non-`nbdev` cell metadata?
     disp:bool=False, # Print cleaned notebook JSON to stdout instead of writing files?
     stdin:bool=False, # Read notebook JSON from `sys.stdin` and write to `sys.stdout`?
     repair:bool_arg=True, # Fix structural problems such as stray outputs on non-code cells?
     to_meta:str=None, # Space-separated directive names to move to cell metadata (defaults to config `to_meta`)
     static_version:bool=False, # Move the setuptools version from __init__.py to pyproject.toml instead of cleaning notebooks
+    bibtex:bool=False, # Inline local BibTeX references in .md and .qmd files instead of cleaning notebooks
 ):
     """Clean all notebooks in `fname` to avoid merge conflicts.
+
+    For Markdown and QMD files with a local `bibliography: references.bib`, install `mdhtml[bibtex]` and run `ship-clean --bibtex`. This converts citations and inlines each bibliography without modifying notebooks or the `.bib` files.
 
     To migrate an older setuptools project, run `ship-clean --static-version` at the root. This moves the literal `__version__` from the package's `__init__.py` into `[project].version` in `pyproject.toml` instead of cleaning notebooks. Replace uses of `pkg.__version__` with `importlib.metadata.version("distribution-name")`.
 
@@ -159,6 +162,10 @@ def ship_clean(
     to_meta = ["export"]
     ```
     """
+    if bibtex:
+        if stdin or disp or static_version: raise CliError('--bibtex cannot be combined with --stdin, --disp or --static-version')
+        from .migrate import migrate_bibtex
+        return migrate_bibtex(fname or get_config().ship_path)
     if static_version:
         if stdin or disp: raise CliError('--static-version cannot be combined with --stdin or --disp')
         return _static_version(get_config(fname))
