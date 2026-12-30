@@ -24,7 +24,7 @@ Docs: https://ship.fast.ai/api/theme.md"""
 __all__ = ['ASSETDIR', 'ASSETS', 'ICONS', 'site_assets', 'regex_highlighter', 'page_body', 'head_tags', 'code_wrap']
 
 # %% #d5e42e03
-import importlib.resources
+import hashlib, importlib.resources
 from html import escape
 from fastcore.utils import *
 from fastcore.xml import Aside, Details, Div, Link, Main, Safe, PagefindModal, Script, Summary, to_xml
@@ -34,6 +34,7 @@ from .core import trim_toc
 # %% #025e3318
 _HERE = importlib.resources.files('fastship')
 ASSETDIR = '_fastship'
+_CSS_PATH = f'{ASSETDIR}/fastship.css'
 ASSETS = {f'{ASSETDIR}/{f}': (_HERE/f).read_text(encoding='utf-8') for f in ('fastship.css', 'fastship.js')}
 
 _THEMES = {'journal': _HERE/'journal.css'}
@@ -42,8 +43,7 @@ def site_assets(theme=None):
     "Bundled site files, with the named theme appended to the default stylesheet."
     if theme is None: return ASSETS
     if theme not in _THEMES: raise ValueError(f'Unknown Fastship theme: {theme!r}')
-    css = f'{ASSETDIR}/fastship.css'
-    return ASSETS | {css: ASSETS[css] + '\n' + _THEMES[theme].read_text(encoding='utf-8')}
+    return ASSETS | {_CSS_PATH: ASSETS[_CSS_PATH] + '\n' + _THEMES[theme].read_text(encoding='utf-8')}
 
 
 # %% #cdb90c9f
@@ -118,11 +118,15 @@ def head_tags(
     css=None,      # The site's own stylesheets, after fastship's
     js=None,       # The site's own module scripts, after fastship's
     favicon=None,  # The site's favicon icon path (relative to site root)
-    answerui=True  # Link the AnswerUI stylesheet?
+    answerui=True, # Link the AnswerUI stylesheet?
+    bundled=None   # Files from site_assets() for the selected theme
 ):
     "Return stylesheet, script, and favicon `FT` elements for a page"
     pfc, pfj = rel(dest, 'pagefind/pagefind-component-ui.css'), rel(dest, 'pagefind/pagefind-component-ui.js')
-    sheets = ([ANSWERUI_CSS] if answerui else []) + [rel(dest, f'{ASSETDIR}/fastship.css'), pfc, *(rel(dest, o) for o in listify(css))]
+    if bundled is None: bundled = ASSETS
+    version = hashlib.sha256(bundled[_CSS_PATH].encode()).hexdigest()[:8]
+    style = f'{rel(dest, _CSS_PATH)}?v={version}'
+    sheets = ([ANSWERUI_CSS] if answerui else []) + [style, pfc, *(rel(dest, o) for o in listify(css))]
     pf_init = f"""
 const scriptUrl = new URL("{pfj}", document.baseURI);
 const bundleUrl = new URL(".", scriptUrl).href;
