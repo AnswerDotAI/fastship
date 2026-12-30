@@ -177,6 +177,7 @@ class ShipConfig:
     repo: str = "" # Repository name
     doc_host: str = "" # Documentation scheme + host (e.g. `https://ship.fast.ai`)
     doc_baseurl: str = "/" # Documentation URL path prefix (e.g. `/` or `/fastship`)
+    tag_site: bool = False # Standalone site deployed by pushing a timestamp tag
 
     @property
     def config_path(self) -> Path: return self.root
@@ -263,6 +264,7 @@ def get_config(
     """
     try: ftype, marker = find_project(Path(start) if start else None)
     except FileNotFoundError:
+        ftype = None
         root = Path(start or ".").expanduser().resolve()
         pyproj, data, ship, ship_file = None, {}, {}, None
     else:
@@ -278,6 +280,7 @@ def get_config(
     output = ship.get("output") or (root / SHIP_DEFAULTS["output"]).resolve()
     return ShipConfig(root=root, pyproject=pyproj, data=data, branch=branch(ship, path=root),
         changelog_file=root / ship.get("changelog_file", SHIP_DEFAULTS["changelog_file"]), version_files=_version_files(root, ship),
+        tag_site=ftype == "site" and ship.get("release") == "tag",
         pkg=pkg, pkg_path=pkg_path, init_file=init_file, wheel_only=bool(ship.get("wheel_only")), output=output,
         ship=ship, ship_file=ship_file, ship_path=ship_src_dir(root, ship), **_manifest_meta(root, data, ship))
 

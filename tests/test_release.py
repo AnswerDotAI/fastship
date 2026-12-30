@@ -57,3 +57,26 @@ def test_changelog_cutoff():
     assert not relmod._closed_since(dict(closed_at=old, updated_at=new), old)
     assert not relmod._closed_since(dict(pull_request=dict(merged_at=old), updated_at=new), old)
     assert not relmod._closed_since(dict(pull_request=dict(merged_at=None), closed_at=new), old)
+
+
+def test_site_release(tmp_path, monkeypatch):
+    import asyncio, re, pytest
+    root, origin = tmp_path/'site', tmp_path/'origin.git'
+    root.mkdir()
+    monkeypatch.chdir(root)
+    g = Git(root, raise_exc=True)
+    g.init('-b', 'master')
+    g.config('user.name', 'fastship')
+    g.config('user.email', 'fastship@example.com')
+    g.init('--bare', str(origin))
+    g.remote('add', 'origin', str(origin))
+    (root/'ship.toml').write_text('release = "tag"')
+    g.add('ship.toml')
+    g.commit(m='post')
+    head = g.head_sha
+    with pytest.raises(SystemExit, match='not on origin'): asyncio.run(relmod.ship_release())
+    g.push('origin', 'master')
+    version = asyncio.run(relmod.ship_release())
+    assert re.fullmatch(r'\d{8}-\d{6}', version)
+    assert Git(origin).rev_parse(f'v{version}^{{}}').strip() == g.head_sha == head
+    assert not g.status(porcelain=True)

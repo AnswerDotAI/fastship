@@ -81,6 +81,11 @@ def _wait_change(changed):
     while changed.wait(0.2): changed.clear()
 
 
+class _PreviewHandler(SimpleHTTPRequestHandler):
+    extensions_map = SimpleHTTPRequestHandler.extensions_map | {
+        '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8'}
+
+
 def serve_preview(
     root,             # Directory to watch and run the build command in
     out,              # Directory served over HTTP
@@ -93,7 +98,7 @@ def serve_preview(
     from .site import resolve_output
     root = Path(root).expanduser().resolve()
     out = resolve_output(None, out, proj=root)
-    http = partial(SimpleHTTPRequestHandler, directory=str(out))
+    http = partial(_PreviewHandler, directory=str(out))
     with _watch_changes(root, out) as changed, ThreadingHTTPServer((host, port), http) as server:
         _rebuild(root, out, cmd)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -152,10 +157,11 @@ def _readme_md(cfg, src, base):
     from mdhtml import md2gfm
     from .core import _prep_md
     from .pages import DocProc, ipynb2md
-    from .site import _local_libs
+    from .site import DEFAULTS, _local_libs
     libs = _local_libs(cfg.data, cfg.pkg)
     proc = DocProc(strip_libs=libs, incl_libs=libs)
     meta,body = frontmatter(ipynb2md(src, nbproc=proc, html1st=False))
+    math = meta.get('math', cfg.get('math', DEFAULTS['math']))
     head = f'# {meta["title"]}\n\n' if meta.get('title') else ''
     if desc := meta.get('description'): head += f'{desc}\n\n'
     link = None
@@ -163,7 +169,7 @@ def _readme_md(cfg, src, base):
         nbdir = src.parent.relative_to(cfg.ship_path).as_posix() if src.is_relative_to(cfg.ship_path) else '.'
         link = partial(doc_link, base=base, nbdir=nbdir)
     imgdir = cfg.root/f'{src.stem}_files'
-    return md2gfm(head + _prep_md(body, 'md'), imgdir=imgdir, raw=('md', 'html'), link=link)
+    return md2gfm(head + _prep_md(body, 'md', math), math=math, imgdir=imgdir, raw=('md', 'html'), link=link)
 
 
 def _write_readme(cfg, path, contributing, *, force, chk_time=False, changed=None):

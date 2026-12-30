@@ -1,6 +1,8 @@
 """Changelog generation, PyPI and GitHub releases, and quick pull requests.
 
-`ship_release` discovers project metadata once, prepares the release, and branches once at publication. Pure-Python packages (including notebook-authored packages) build and publish locally with `uv build --clear` and `uv publish`, create the GitHub release, and push a `[skip ci]` version bump. Tag-published projects (Rust/maturin, Zig, npm, pure-Rust crates, or `release = "tag"`) push an annotated `vX.Y.Z` tag for CI publication, bump the version, and return immediately without polling CI.
+Pure-Python packages build and publish locally with `uv build --clear` and `uv publish`. Tag-published packages (Rust/maturin, Zig, npm, pure-Rust crates, or `release = "tag"`) push an annotated `vX.Y.Z` tag for CI publication. Both flows bump the version.
+
+For a standalone site, set `release = "tag"` in `ship.toml` before running `ship-pages`. Commit and push the site, then run `ship-release` to deploy that revision with a UTC timestamp tag (`vYYYYMMDD-HHMMSS`). Fastship pushes only the tag.
 
 ```bash
 ship-release
@@ -19,6 +21,7 @@ __all__ = [
 
 import asyncio, configparser, os, re, subprocess, sys
 from pathlib import Path
+from time import gmtime, strftime
 
 from fastcore.all import *  # Path, nested_idx, call_parse, CliError, ...
 from fastgit import Git
@@ -193,6 +196,26 @@ def _bump_and_push(g: Git, cfg: ShipConfig, version_src):
     g.push()
 
 
+def _skips_ci(g):
+    return re.search(r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]|skip-checks:\s*true", g.log("-1", "--format=%B"), re.I)
+
+
+def _push_tag(g, tag, branch=None):
+    g.tag("-a", tag, "-m", tag)
+    if branch: g.push("origin", branch)
+    g.push("origin", tag)
+
+
+def _site_release(cfg: ShipConfig) -> str:
+    g = Git(cfg.root, raise_exc=True)
+    if g.status(porcelain=True).stdout: raise CliError("Uncommitted changes: commit or stash before releasing")
+    _release_head(g)
+    if _skips_ci(g): raise CliError("HEAD skips CI; push a commit that allows deployment")
+    version = strftime("%Y%m%d-%H%M%S", gmtime())
+    _push_tag(g, f"v{version}")
+    print(f"Release started: v{version}")
+    return version
+
 def _tag_release(cfg: ShipConfig, version_src) -> str:
     "Push an annotated `v<version>` tag for CI publication, bump to the next dev version, and return without waiting for CI."
     version, _ = version_src
@@ -203,11 +226,8 @@ def _tag_release(cfg: ShipConfig, version_src) -> str:
         if rels and g.diff("--cached", "--name-only", "--", *rels).stdout:
             g.commit("--only", "-m", "update generated files", "--", *rels)
     tag = f"v{version}"
-    if re.search(r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]|skip-checks:\s*true", g.log("-1", "--format=%B"), re.I):
-        g.commit("--allow-empty", "-m", f"release {tag}")
-    g.tag("-a", tag, "-m", tag)
-    g.push("origin", cfg.branch)
-    g.push("origin", tag)
+    if _skips_ci(g): g.commit("--allow-empty", "-m", f"release {tag}")
+    _push_tag(g, tag, cfg.branch)
     _bump_and_push(g, cfg, version_src)
     print(f"Release started: {tag}")
     return version
@@ -294,15 +314,17 @@ async def ship_release(
     wheel_only: bool = False, # Build only a wheel without an sdist (local release flow)
     verbose: bool = False, # Pass `--verbose` to `uv publish`
 ):
-    """Run the release workflow for the current project, then bump and push the version.
+    """Run the release workflow for the current project. Sites publish by tag without a version bump.
 
     In `version-files`, a `package.json` must match the project version in its top-level `version` field. Other files must contain the current version exactly once.
 
     - Local Python packages (including notebook-authored packages): updates `CHANGELOG.md`, refreshes tracked exports, builds with `uv build --clear`, commits and pushes, creates the GitHub release, publishes via `uv publish`, and commits a `[skip ci]` version bump.
     - Package-less projects (`gh_only`): creates a GitHub release with auto-generated notes and bumps the static version.
-    - Tag-published projects (Rust/maturin, Zig, npm, pure-Rust crates, or `release = "tag"`): verifies a clean git tree, refreshes tracked exports when applicable, pushes an annotated `v<version>` tag for CI, and commits a `[skip ci]` version bump.
+    - Tag-published packages (Rust/maturin, Zig, npm, pure-Rust crates, or `release = "tag"`): verifies a clean git tree, refreshes tracked exports when applicable, pushes an annotated `v<version>` tag for CI, and commits a `[skip ci]` version bump.
+    - Standalone sites with `release = "tag"`: pushes an annotated `vYYYYMMDD-HHMMSS` tag (UTC) for the clean, already pushed commit. No package or version bump.
     """
     cfg = get_config()
+    if cfg.tag_site: return _site_release(cfg)
     pub, version_src = _publisher(cfg), version_source(cfg)
     version = version_src[0]
     version_copies(version, cfg.version_files)

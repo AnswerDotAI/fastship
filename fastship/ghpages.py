@@ -38,6 +38,7 @@ def docs_workflow(
     runner: str = _RUNNER, # GitHub Actions runner label (e.g. `"macos-latest"`)
     action: str = _DOCS_ACTION, # Composite GitHub Action building and deploying docs
     branch: str = "main", # Branch whose pushes deploy the documentation
+    tag: bool = False, # Deploy on v* tags instead of branch pushes or manual runs
 ) -> str: # Rendered `.github/workflows/docs.yml` YAML text
     """Build the `.github/workflows/docs.yml` workflow YAML for GitHub Pages deployment.
 
@@ -52,7 +53,8 @@ def docs_workflow(
         else: opts.append(f"          install: {json.dumps(install)}" if install else "          install: ''")
     with_block = ("\n        with:\n" + "\n".join(opts)) if opts else ""
     tmpl = importlib.resources.files("fastship").joinpath("templates", "docs.yml").read_text(encoding="utf-8")
-    return tmpl.replace("__RUNNER__", runner).replace("__ACTION__", action).replace("__WITH__", with_block).replace("__BRANCH__", json.dumps(branch))
+    trigger = 'tags: ["v*"]' if tag else f'branches: [{json.dumps(branch)}]\n  workflow_dispatch:'
+    return tmpl.replace("__RUNNER__", runner).replace("__ACTION__", action).replace("__WITH__", with_block).replace("__TRIGGER__", trigger)
 
 
 @call_parse
@@ -62,7 +64,9 @@ async def ship_pages(
 ) -> str: # Published GitHub Pages URL
     """Configure GitHub Pages Actions docs deployment and enable Pages on the GitHub repository.
 
-    Creates `.github/workflows/docs.yml` only when absent, for the configured branch or GitHub's default branch. Edit the file directly to change an existing workflow. Enables GitHub Pages with `build_type="workflow"` (updating existing legacy Pages sites on HTTP 409), sets the repository homepage, fills `[project.urls].Documentation` if unset, and adds `[project.entry-points.fastship]` for Python packages.
+    Creates `.github/workflows/docs.yml` only when absent. Standalone sites with `release = "tag"` deploy only on `v*` tags. Otherwise pushes to the configured branch or GitHub's default branch deploy the site. Edit the file directly to change an existing workflow.
+
+    Enables GitHub Pages with `build_type="workflow"` (updating existing legacy Pages sites on HTTP 409), sets the repository homepage, fills `[project.urls].Documentation` if unset, and adds `[project.entry-points.fastship]` for Python packages.
     """
     from ghapi.core import APIError
     cfg = get_config()
@@ -75,9 +79,10 @@ async def ship_pages(
         install = "" if skip_install else None
         if rust and "fastws.build_backend" in (nested_idx(data, "build-system", "build-backend") or ""):
             install = fastws_docs_install(cfg.lib_name)
-        branch = cfg.ship.get("branch") or await gh.default_branch()
-        wf.mk_write(docs_workflow(rust=rust, install=install, runner=runner, branch=branch))
-        print(f"Created {DOCS_WORKFLOW}. Commit and push it with any metadata changes to deploy the docs.")
+        branch = cfg.ship.get("branch") or (None if cfg.tag_site else await gh.default_branch())
+        wf.mk_write(docs_workflow(rust=rust, install=install, runner=runner, branch=branch, tag=cfg.tag_site))
+        print(f"Created {DOCS_WORKFLOW}. Commit and push it with any metadata changes.")
+        if cfg.tag_site: print("Run ship-release to deploy the site.")
     try: pages = await gh.repos.create_pages_site(build_type="workflow")
     except APIError as e:
         if e.status_code != 409: raise

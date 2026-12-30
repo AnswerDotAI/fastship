@@ -110,23 +110,61 @@ Note that there are five types of callouts, including: `note`, `warning`, `impor
 
 ### Images
 
-You can add images with captions and arrange them into multi-column layouts. Here is an example:
+To put two images side by side, wrap them in a `.grid` div. Leave a blank line between them so each image forms a separate block. The text in brackets becomes the caption.
 
 ```markdown
-::: {layout-ncol=3}
-![Jupyter](/images/jupyter.svg)
+::: {.grid}
+![Jupyter](/images/jupyter.svg){width=100px}
 
-![Vscode](/images/vscode.svg)
-
-![Git](/images/git.svg)
+![VS Code](/images/vscode.svg){width=100px}
 :::
 ```
 
-::: {layout-ncol=3}
-![Jupyter](/images/jupyter.svg){width=100px fig-align="left"}
+::: {.grid}
+![Jupyter](/images/jupyter.svg){width=100px}
 
-![Vscode](/images/vscode.svg){width=100px fig-align="left"}
-
-![Git](/images/git.svg){width=100px fig-align="left"}
+![VS Code](/images/vscode.svg){width=100px}
 :::
+
+Resize the window to see the figures stack. The grid fits as many equal columns as it can, with at least `16rem` per column and a `1rem` gap. If the whole grid is narrower than `16rem`, one column fills the available width.
+
+### Custom grids
+
+Each Markdown block directly inside `.grid` occupies one cell. You can mix images, paragraphs, code blocks and other Markdown, including in notebook Markdown cells.
+
+Use CSS Grid properties on the div to change the layout. Here the first column gets twice the space of the second, with a smaller gap. The `{:` line applies `grid-column: 1 / -1` to the preceding paragraph so it spans both columns.
+
+```markdown
+::: {.grid style="grid-template-columns: 2fr 1fr; gap: 0.5rem"}
+Git tracks changes to your notebook files.
+
+![Git](/images/git.svg){width=64px}
+
+Use `ship-diff` to see which cells changed since your last commit.
+{: style="grid-column: 1 / -1"}
+:::
+```
+
+::: {.grid style="grid-template-columns: 2fr 1fr; gap: 0.5rem"}
+Git tracks changes to your notebook files.
+
+![Git](/images/git.svg){width=64px}
+
+Use `ship-diff` to see which cells changed since your last commit.
+{: style="grid-column: 1 / -1"}
+:::
+
+An explicit `grid-template-columns: 2fr 1fr` keeps both columns even on a phone. Omit it to keep automatic stacking.
+
+### Floating figures
+
+Add `.floatr` to an image to wrap text around its left side. Use `.floatl` to put the image on the left instead.
+
+```markdown
+![The Git logo](/images/git.svg){.floatr width=100px}
+```
+
+![The Git logo](/images/git.svg){.floatr width=100px}
+
+The caption stays under the image and wraps to its width. A floating figure takes up at most 45% of the text column, even if you request a larger image. On screens up to `48rem` wide, the text starts below the figure instead of wrapping beside it.
 

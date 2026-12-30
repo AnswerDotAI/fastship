@@ -32,16 +32,18 @@ __all__ = ['DEFAULTS', 'SRC_EXTS', 'DOC_EXTS', 'DEFAULT_OUT', 'SOCIAL', 'BLOCK_K
            'ProjectPages', 'discover_project_pages', 'Linker', 'alias_path', 'redirect_html', 'unknown_keys']
 
 # %% #3e5dc2d7
-import posixpath, shutil, warnings
+import mimetypes, posixpath, shutil, warnings
 from functools import cached_property
 from html import escape, unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from fastcore.utils import *
 from fastcore.aio import run_sync
-from fastcore.xml import A, Body, Details, Div, E, FT, Head, Header, Html, Img, Li, Link, Meta, Nav, P, PagefindModalTrigger, Span, Summary, Title, Ul, to_xml
+from fastcore.xml import A, Body, Details, Div, E, FT, H1, H2, Head, Header, Html, Img, Li, Link, Meta, Nav, P, PagefindModalTrigger, Span, Summary, Title, Ul, to_xml
 from fastcore.meta import delegates
 from datetime import datetime, timezone
 from email.utils import format_datetime
+from textwrap import shorten
+from mdhtml import mdhtml2dom
 from mdhtml.md2html import page as html_page
 from pagefind.index import PagefindIndex,IndexConfig
 from .config import (CFG_FILE, PYPROJ, SHIP_KEYS, _order_tuple, import_obj, is_uv_workspace, nbpath2html, snake_keys,
@@ -70,9 +72,11 @@ class Site:
             root = Path(root).expanduser().resolve() if root is not None else None
             paths = source_files(root, settings.get('exclude')) if root and root.is_dir() else L()
         if output := settings.get('output'): settings['output'] = Path(output).expanduser().resolve()
+        if settings.get('tagline') and not settings.get('description'): settings['description'] = settings['tagline']
         self.pages,self.root,self.files,self.settings = L(pages), root, L(files), AttrDict(settings)
         rendered = {p.rel for p in self.pages} | {f.src for f in self.files}
         self.assets = set(paths) - rendered
+        self._bundled = site_assets(settings.get('theme'))
         self._indexes = {str(Path(p.rel).parent): p for p in self.pages if p.nm=='index'}
     def __repr__(self): return f'Site({len(self.pages)} pages)' 
     @cached_property
@@ -97,6 +101,12 @@ def discoverable(self:Site, page:Page):
 def discoverable_pages(self:Site):
     "Pages included in discovery outputs, without changing the complete page collection"
     return self.pages.filter(self.discoverable)
+
+@patch(as_prop=True)
+def home(self:Site):
+    "The site's root `index` page, where it has one"
+    return first(o for o in self.discoverable_pages if o.dest=='index.html')
+
 
 # %% #5b784a03
 def _dirs(rel):
@@ -256,11 +266,14 @@ def resolve_nav(
     return [_resolve_nav_item(o, by_src) for o in sidebar_links]
 
 # %% #692d2c54
-def _navlist(items, page, expanded=False):
+def _navlist(items, page, sidebar=False):
     def link(o):
         item = o['text']
         if href := o.get('href'): item = A(item, href=_href(href, page), aria_current='page' if href.lstrip('/')==page.dest else None)
-        if children := o.get('children'): item = Details(Summary(item), Ul(*_navlist(children, page, expanded)), open=expanded)
+        if children := o.get('children'):
+            group = Ul(*_navlist(children, page, sidebar))
+            if sidebar and not href and not any(c.get('children') for c in children): return Li(H2(item), group)
+            item = Details(Summary(item), group, open=sidebar)
         return Li(item)
     return [link(o) for o in items]
 
@@ -272,7 +285,7 @@ def navigation(
     "The sidebar as a `Nav` `FT`: `sidebar_links` when set, otherwise the derived document tree, or `None`"
     if not self.opts(page).sidebar: return None
     items = self.sidebar_items
-    return Nav(Ul(*_navlist(items, page, expanded=True)), aria_label='Site') if items else None
+    return Nav(Ul(*_navlist(items, page, sidebar=True)), aria_label='Site') if items else None
 
 # %% #18cc793d
 DEFAULT_OUT = '_docs'
@@ -421,16 +434,16 @@ def read(src:SiteSource, cls=Site, nbproc=None, mdproc=None, scripts=True, n_wor
     pages, generated = inputs.render(proc, md, _exec_enabled(settings.get('execute')), n_workers)
     files = files + generated
     if src.proj:
-        from fastship.llms import _page_llms
         pages += [Page(rel, md(txt, rel)) for rel, txt in auto]
         _synth_proj_pages(src.proj, src.root, pages, settings, md=md)
     site = cls(pages, root=inputs, files=files, **settings)
     if src.proj:
-        have = {f.dest for f in files} | set(inputs.paths)
-        if 'llms.txt' not in have:
-            llms_files, _ = _page_llms(src.proj, src.docs, src.pkg, site, mod_urls)
-            site.files += [GeneratedFile(nm, nm, body) for nm, body in llms_files.items() if nm not in have]
         site._proj, site._inputs, site._repo_root, site._repo_blob = src.proj, (src.pkg,), src.proj, src.repo_blob
+    have = {f.dest for f in files} | set(inputs.paths)
+    if 'llms.txt' not in have:
+        from fastship.llms import _page_llms
+        llms_files, _ = _page_llms(src.proj, src.docs, src.pkg, site, mod_urls)
+        site.files += [GeneratedFile(nm, nm, body) for nm, body in llms_files.items() if nm not in have]
     return site
 
 # %% #f9188fed
@@ -452,11 +465,6 @@ def tools(
         PagefindModalTrigger(compact=True), cls='site-tools')
 
 # %% #61b42e4b
-@patch(as_prop=True)
-def home(self:Site):
-    "The site's root `index` page, where it has one"
-    return first(o for o in self.discoverable_pages if o.dest=='index.html')
-
 @patch
 def header(
     self:Site,
@@ -464,6 +472,7 @@ def header(
 ):
     "The site brand (title and/or logo), primary navigation, icon links, and search control"
     t, logo, show_t = self.settings.get('title',''), self.settings.get('logo'), self.settings.get('show_title', True)
+    tagline = self.settings.get('tagline')
     logo_el = Img(cls='site-logo', src=_href(logo, page), alt='' if show_t else t) if logo else None
     title_el = (Span(t) if logo else t) if (show_t and t) else None
     brand = A(logo_el, title_el, href=relhref(page.dest, 'index.html'), aria_current='page' if page.dest=='index.html' else None) if self.home else Span(logo_el, title_el)
@@ -471,7 +480,7 @@ def header(
     menu = Details(
         Summary('Menu'),
         Nav(Ul(*items), aria_label='Primary'), cls='header-nav', open=True) if items else None
-    return Header(brand, menu, self.tools(page), cls='site-header')
+    return Header(brand, Span(tagline, cls='site-tagline') if tagline else None, menu, self.tools(page), cls='site-header')
 
 # %% #4bd54885
 class Linker:
@@ -584,10 +593,24 @@ def robots(self:Site):
 
 # %% #b5f8ced9
 @patch
+def _article(self:Site, page:Page): return md2doc(page.text, math=self.opts(page).math)
+
+def _excerpt(html):
+    for p in mdhtml2dom(html).element_children:
+        if p.name=='p' and (text := p.to_text().strip()): return escape(shorten(text, 175, placeholder='…'), quote=False)
+
+@patch
+def _listing_intro(self:Site, page:Page):
+    "The listing excerpt and any article HTML rendered to get it."
+    if desc := page.meta.get('description'): return desc, None
+    html = self._article(page).to_html().html
+    return _excerpt(html), html
+
+@patch
 def page_image(self:Site, page:Page, html=None):
     "The page's explicit image, else its first non-embedded body image"
     if img := page.meta.get('image'): return img
-    if html is None: return first_image(md2doc(page.text, math=self.opts(page).math).to_html().html)
+    if html is None: return first_image(self._article(page).to_html().html)
     return first_image(html, before_listing='listing' in page.meta)
 
 # %% #02884924
@@ -595,6 +618,12 @@ def _img_href(img:str, rel:str):
     "Image path `img` from the source document at `rel`, made relative to the site root unless it is a URL or already rooted"
     if not img or '://' in img or img.startswith('/'): return img
     return posixpath.normpath('/' + (Path(rel).parent / img).as_posix().lstrip('/'))
+
+@patch
+def _img_url(self:Site, img, rel='index.md'):
+    "Absolute URL of image `img`, a path from the source document at `rel`; None if neither `img` nor `site-url` gives a URL"
+    if not img or '://' in str(img): return img
+    if self.settings.get('site_url'): return urljoin(self.abs_url(''), _img_href(str(img), rel).lstrip('/'))
 
 @patch
 def listing_pages(self:Site, page:Page, sort:str=None):
@@ -612,22 +641,27 @@ def render_listing(self:Site, page:Page):
     "The page's listing as Markdown, ready for HTML and GFM"
     if 'listing' not in page.meta: return ''
     cfg, items = page.meta.get('listing') or {}, self.listing_pages(page)
-    def _link(p): return f'[{p.title}](</{p.dest}>)'
+    def _link(p, text=None): return f'[{text or p.title}](</{p.dest}>)'
     if cfg.get('type') == 'table':
         def _cell(s): return ' '.join(str(s).splitlines()).replace('|', r'\|')
         rows = '\n'.join(f'| {_cell(_link(p))} | {_cell(p.meta.get("description", ""))} |' for p in items)
         return f'::: {{.listing-table}}\n| Title | Description |\n| --- | --- |\n{rows}\n:::\n'
 
     def _card(p):
+        d,html = self._listing_intro(p)
         cats = L(p.meta.get('categories')).map(str)
         cat_data = escape('|' + '|'.join(t.strip().lower() for t in cats) + '|')
-        byline = ' · '.join(filter(None, [fmt_date(p.meta.get('date')), authors(p.meta, links=True)]))
+        author,date = authors(p.meta, links=True),fmt_date(p.meta.get('date'))
+        byline = ' · '.join(f'[{v}]{{.listing-{k}}}' for k,v in (('author',author), ('date',date)) if v)
         parts = L([f'## {_link(p)}',
             f'{byline}\n{{: .listing-meta}}' if byline else None,
-            f'{d}\n{{: .listing-description}}' if (d := p.meta.get('description')) else None,
-            ' '.join(f'[{t}](<{cat_hash(t)}>){{.listing-category}}' for t in cats) + '\n{: .listing-categories}' if cats else None,
-            f'![](<{_img_href(img, p.rel)}>)' if (img := self.page_image(p)) else None]).filter()
-        return f'::: {{.listing-card data-categories="{cat_data}"}}\n' + '\n\n'.join(parts) + '\n:::'
+            f'{d}\n{{: .listing-description}}' if d else None,
+            ' '.join(f'[{t}](<{cat_hash(t)}>){{.listing-category}}' for t in cats) + '\n{: .listing-categories}' if cats else None]).filter()
+        body = '::: {.listing-body}\n' + '\n\n'.join(parts) + '\n:::'
+        if img := self.page_image(p, html):
+            thumb = f'![{p.title}](<{_img_href(img, p.rel)}>)'
+            body += f'\n\n{_link(p, thumb)}\n{{: .listing-thumbnail}}'
+        return f':::: {{.listing-card data-categories="{cat_data}"}}\n{body}\n::::'
 
     return '\n\n'.join(_card(p) for p in items) + '\n'
 
@@ -646,8 +680,9 @@ def categories_nav(self:Site, page:Page):
     for p in items:
         for t in listify(p.meta.get('categories') or []): counts[t] = counts.get(t, 0) + 1
     if not counts: return None
-    lis = [Li(A(f'All ({len(items)})', href=cat_hash(''), aria_current='true')),
-        *(Li(A(f'{t} ({c})', href=cat_hash(t))) for t,c in sorted(counts.items()))]
+    def category(t, n):
+        return Li(A(t or 'All', ' ', Span(f'({n})', cls='category-count'), href=cat_hash(t), aria_current=None if t else 'true'))
+    lis = [category('',len(items)), *(category(t,n) for t,n in sorted(counts.items()))]
     return Nav(Ul(*lis), cls='categories-nav', aria_label='Filter by category')
 
 # %% #93b77e02
@@ -676,25 +711,28 @@ def feed_link(self:Site, page:Page):
 def feed_html(self:Site, page:Page):
     "The article HTML of `page` for feed readers, with absolute link and image addresses"
     lk,url = self.linker(page),self.abs_url(page.dest)
-    return md2doc(page.text, math=self.opts(page).math).to_html(link=lambda a: urljoin(url, lk(a) or a)).html.strip()
+    return self._article(page).to_html(link=lambda a: urljoin(url, lk(a) or a)).html.strip()
 
 # %% #a9ede477
 def _rss_date(d):
     dt = datetime.fromisoformat(str(d))
     return format_datetime(dt.replace(tzinfo=dt.tzinfo or timezone.utc).astimezone(timezone.utc), usegmt=True)
 
-_RSS_NS = {'atom': 'http://www.w3.org/2005/Atom', 'dc': 'http://purl.org/dc/elements/1.1/'}
-_rx, _atom, _dc = E(ns=_RSS_NS), E('atom', ns=_RSS_NS), E('dc', ns=_RSS_NS)
+_RSS_NS = {'atom': 'http://www.w3.org/2005/Atom', 'dc': 'http://purl.org/dc/elements/1.1/', 'media': 'http://search.yahoo.com/mrss/'}
+_rx, _atom, _dc, _media = E(ns=_RSS_NS), E('atom', ns=_RSS_NS), E('dc', ns=_RSS_NS), E('media', ns=_RSS_NS)
 
 @patch
 def _rss_item(self:Site, p:Page, typ:str):
-    url,desc = self.abs_url(p.dest),p.meta.get('description')
+    url,desc,html = self.abs_url(p.dest),p.meta.get('description'),None
+    if p.nm=='index': url = url.removesuffix('index.html')
     if typ=='full' or (typ=='partial' and not desc):
         html = self.feed_html(p)
         desc = ((m := re.search(r'<p[ >].*?</p>', html, re.S)) and m[0] if typ=='partial' else html) or desc
+    img = self._img_url(self.page_image(p, html), p.rel)
+    media = _media.content(url=img, medium='image', type=mimetypes.guess_type(urlsplit(img).path)[0]) if img else None
     return _rx.item(_rx.title(p.title), *(_dc.creator(author_name(a)) for a in listify(p.meta.get('author'))),
         _rx.link(url), _rx.description(desc) if desc else None, *(_rx.category(c) for c in listify(p.meta.get('categories'))),
-        _rx.guid(url), _rx.pubDate(_rss_date(p.meta['date'])) if p.meta.get('date') else None)
+        _rx.guid(url), _rx.pubDate(_rss_date(p.meta['date'])) if p.meta.get('date') else None, media)
 
 # %% #d95cead2
 @patch
@@ -717,12 +755,6 @@ def _plain(md):
 SOCIAL = {
     'open_graph': ('property', 'og', dict(image_alt='image:alt', image_width='image:width', image_height='image:height', locale='locale')),
     'twitter_card': ('name', 'twitter', dict(image_alt='image:alt', image_width='image-width', image_height='image-height', creator='creator', site='site'))}
-
-@patch
-def _img_url(self:Site, img, rel='index.md'):
-    "Absolute URL of image `img`, a path from the source document at `rel`; None if neither `img` nor `site-url` gives a URL"
-    if not img or '://' in str(img): return img
-    if self.settings.get('site_url'): return urljoin(self.abs_url(''), _img_href(str(img), rel).lstrip('/'))
 
 # %% #5d40d409
 @patch
@@ -757,8 +789,8 @@ def meta_tags(
 # %% #8240c21e
 BLOCK_KEYS = dict(open_graph={'title', 'description', 'image', 'site_name', *SOCIAL['open_graph'][2]},
     twitter_card={'title', 'description', 'image', 'card_style', *SOCIAL['twitter_card'][2]}, listing={'contents', 'type', 'sort', 'feed'})
-SITE_KEYS = {*DEFAULTS, 'open_graph', 'twitter_card', 'title', 'description', 'site_url', 'favicon', 'footer', 'output', 'exclude',
-    'nav_links', 'sidebar_links', 'tools', 'draft_mode', 'image', 'logo', 'show_title', 'execute', 'highlight'}
+SITE_KEYS = {*DEFAULTS, 'open_graph', 'twitter_card', 'title', 'tagline', 'description', 'site_url', 'favicon', 'footer', 'output', 'exclude',
+    'nav_links', 'sidebar_links', 'tools', 'draft_mode', 'image', 'logo', 'show_title', 'execute', 'highlight', 'theme'}
 PAGE_KEYS = {*DEFAULTS, *BLOCK_KEYS, 'title', 'description', 'image', 'image_alt', 'order', 'date', 'date_modified', 'author', 'categories', 'aliases', 'draft', 'execute', 'output_file', 'module', 'skip_exec', 'skip_showdoc'}
 
 def unknown_keys(
@@ -807,11 +839,18 @@ def render_page(
     custom, rend = o.page_layout=='custom', doc.to_html(link=lk, **kwargs)
     actions = [A('View as Markdown', cls='page-markdown', href=relhref(pg.dest, str(Path(pg.dest).with_suffix('.md'))))]
     if pg.dest == 'index.html' and 'llms.txt' in assets: actions.append(P('LLM-optimized ', A('llms.txt', href='llms.txt'), cls='page-llms'))
-    content = (None if custom else doc.header(self.listing_href(pg)), rend)
+    name = self.settings.get('title')
+    if name and pg.dest=='index.html' and not pg.meta.get('title') and '<h1' not in rend.html:
+        title = ' - '.join(filter(None, [name, self.settings.get('tagline')]))
+        heading = H1(title, cls='ui-visually-hidden')
+    else:
+        title = f'{pg.title} - {name}' if name else pg.title
+        heading = None if custom else doc.header(self.listing_href(pg))
+    content = (heading, rend)
     side, label = (self.categories_nav(pg), 'Categories') if 'listing' in pg.meta else (rend.toc if o.toc else None, 'On this page')
     body = to_xml(page_body(self.header(pg), self.navigation(pg), content, side, label, self.settings.get('footer', ''), custom,
         actions=actions, full=o.page_layout=='full', discoverable=self.discoverable(pg), toc_depth=o.toc_depth), indent=False)
-    t = o.pagetitle or (f'{pg.title} - {self.settings.title}' if self.settings.get('title') else pg.title)
+    t = o.pagetitle or title
     return html_page(body, title=t, hl=kwargs.get('hl','spans'), head=self.page_head(pg, t, rend.html, head)), doc, lk.missing
 
 # %% #e48c90d8
@@ -831,7 +870,7 @@ def _generated(self:Site, pages):
 def _write_files(self:Site, out, pages, generated):
     feeds = {self.feed_dest(p): xml for p in pages if (p.meta.get('listing') or {}).get('feed') and (xml := self.rss_feed(p))}
     redirects = {a: redirect_html(a, d) for a,d in self.redirects.items()}
-    for a,txt in (redirects | ASSETS | feeds).items(): (out/a).mk_write(txt)
+    for a,txt in (redirects | self._bundled | feeds).items(): (out/a).mk_write(txt)
     for a,f in generated.items(): (out/a).mk_write(f.content)
     for a in self.assets:
         (out/a).parent.mkdir(parents=True, exist_ok=True)

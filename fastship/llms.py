@@ -1,6 +1,10 @@
-r"""Generate `llms.txt`, companion `llms-*.txt` files, and `docs_tree` metadata from `pkg/skill.py` and the single site reading order.
+r"""Generate `llms.txt` for standalone sites and package documentation.
 
-`ship-docs` builds `llms.txt` and `llms-*.txt` companion files directly into `_docs/` without importing the target package, while `ship-export` persists the same reading order into `pkg/_modidx.py` for installed `doc()`. Run `ship-llms` to print `llms.txt` to stdout or write it with `--out`. Page order matches the site sidebar (`sidebar-links` or discovered page order), with optional `llms-exclude` and `llms-extra` overrides in `ship.toml` or `[tool.fastship]`.
+`ship-docs` writes `_docs/llms.txt` and links to it from the homepage. To supply your own, put `llms.txt` in the site source directory. Run `ship-llms` to print the index or write it with `--out`.
+
+Standalone sites list public pages even when the sidebar is off. For a blog, the homepage listing selects the posts. Each post links to its Markdown copy and includes the same excerpt as the listing card. Posts appear newest first.
+
+Package documentation uses `pkg/skill.py` and the sidebar order (`sidebar-links` or discovered page order), with optional `llms-exclude` and `llms-extra` overrides in `ship.toml` or `[tool.fastship]`. Fastship writes companion `llms-*.txt` files without importing the target package. `ship-export` saves the same order in `pkg/_modidx.py` for installed `doc()`.
 
 ```bash
 ship-llms
@@ -200,6 +204,27 @@ def pkg_llms(
     return '\n\n'.join(parts) + '\n', comps
 
 
+def _site_llms(site):
+    "Standalone sites list visible pages, with blog posts newest first, independently of sidebar settings."
+    from .site import _plain
+    s, home = site.settings, site.home
+    title = s.get('title') or (home.title if home else 'Site')
+    parts = [f'# {title}']
+    if desc := s.get('description') or (home and home.meta.get('description')): parts.append(f'> {_plain(desc)}')
+    posts = site.listing_pages(home, 'date desc') if home and 'listing' in home.meta else []
+    listed = set(posts)
+    def entry(p):
+        href = _href_md(p.dest)
+        if s.get('site_url'): href = site.abs_url(href)
+        desc = site._listing_intro(p)[0] if p in listed else p.meta.get('description')
+        return p.title, href, _plain(desc) if desc else ''
+    sections = {}
+    pages = [entry(p) for p in site.discoverable_pages if p not in listed and not (p is home and posts)]
+    if pages: sections['Pages'] = pages
+    if posts: sections['Posts'] = [entry(p) for p in posts]
+    parts.extend(render_docs(sections, None))
+    return {'llms.txt': '\n\n'.join(parts) + '\n'}, sections
+
 def project_llms(
     root: str | Path = None, # Project root directory (defaults to current project)
     data: dict = None, # Optional parsed `pyproject.toml` mapping
@@ -207,24 +232,27 @@ def project_llms(
     ship_path: str | Path = None, # Optional content directory override (defaults to `cfg.ship_path`)
     *,
     pkg_path: str | Path = None, # Optional package directory override
-    discovered: tuple = None, # (pages, module URLs) from discover_project_pages instead of scanning the project
+    discovered: tuple = None, # (pages, module URLs) from SiteSource.discover instead of scanning the project
     ship: dict = None, # Optional parsed fastship settings dict
 ) -> tuple[dict[str, str], dict | None]: # `({filename: content}, docs_for_modidx)`
     "Build the project's `llms.txt` and `llms-*.txt` files in memory from the single page list."
     cfg = get_config(root)
-    data, ship = ifnone(data, cfg.data), ifnone(ship, cfg.ship)
     ddir = Path(ship_path).expanduser().resolve() if ship_path else cfg.ship_path
-    if pkg_path is not None: pkg_path = Path(pkg_path).expanduser().resolve()
-    elif cfg.pkg_path and cfg.pkg_path.is_dir(): pkg_path = cfg.pkg_path
-    from .site import Site, discover_project_pages
-    if discovered is None: discovered = discover_project_pages(cfg.root, ddir, pkg_path, ship.get('exclude'), data, ship)
-    url = docs_base_url(cfg.root, data, ship) if base_url is None else base_url
+    if ddir and (ddir/'llms.txt').is_file(): return {'llms.txt': (ddir/'llms.txt').read_text(encoding='utf-8')}, None
+    from .site import Site, SiteSource
+    src = SiteSource(cfg.root)
+    if pkg_path is not None: src.pkg = Path(pkg_path).expanduser().resolve()
+    if data is not None: src.data = data
+    ship = ifnone(ship, cfg.ship)
+    if discovered is None: discovered = src.discover(ddir, ship)
+    url = docs_base_url(cfg.root, src.data, ship) if base_url is None else base_url
     pages, mod_urls = discovered
     site = Site(pages, **(ship | dict(site_url=url, description=cfg.description)))
-    return _page_llms(cfg.root, ddir, pkg_path, site, mod_urls)
+    return _page_llms(src.proj, ddir, src.pkg, site, mod_urls)
 
 
 def _page_llms(r, ddir, pkg_path, site, mod_urls):
+    if r is None: return _site_llms(site)
     target, ship = pkg_path or r, site.settings
     tree = page_catalog(site, mod_urls, pkg_path)
     kw = dict(base_url=ship.get('site_url', ''), mod_urls=mod_urls, docs=tree)
