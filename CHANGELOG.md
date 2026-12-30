@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.51
+
+### New Features
+
+- Add a Journal theme, standalone site publishing and Quarto bibliography import ([#103](https://github.com/AnswerDotAI/fastship/pull/103)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.50
 
 ### New Features
