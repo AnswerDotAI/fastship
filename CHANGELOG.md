@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.52
+
+### New Features
+
+- Inline listing categories into meta byline, style category badges, and add header nav divider ([#104](https://github.com/AnswerDotAI/fastship/issues/104))
+
+
 ## 0.1.51
 
 ### New Features
