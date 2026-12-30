@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.54
+
+### Bug Fixes
+
+- Refresh cached stylesheets when bundled CSS changes ([#106](https://github.com/AnswerDotAI/fastship/pull/106)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.53
 
 ### New Features
