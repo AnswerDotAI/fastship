@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.53
+
+### New Features
+
+- Switch journal theme to IBM Plex fonts and refine sidebar and listing styles ([#105](https://github.com/AnswerDotAI/fastship/issues/105))
+
+
 ## 0.1.52
 
 ### New Features
