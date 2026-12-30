@@ -820,7 +820,8 @@ def page_head(
     "HTML `<head>` entries for `pg`: stylesheets, scripts, favicon, social meta tags, feed link, and extra `head` items"
     o, fav = self.opts(pg), self.settings.get('favicon')
     csss, jss = (L(self.settings.get('css')) + L(o.css)).unique(), (L(self.settings.get('js')) + L(o.js)).unique()
-    tags = head_tags(pg.dest, relhref, css=csss, js=jss, favicon=fav) + self.meta_tags(pg, title, html) + [self.feed_link(pg)] + list(head)
+    tags = head_tags(pg.dest, relhref, css=csss, js=jss, favicon=fav, bundled=self._bundled)
+    tags += self.meta_tags(pg, title, html) + [self.feed_link(pg)] + list(head)
     return [to_xml(x, indent=False) if isinstance(x, FT) else x for x in tags if x is not None]
 
 # %% #48fa0f35
