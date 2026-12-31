@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.56
+
+### New Features
+
+- Migrate release issue listing to `op.pages()` and pass `ProjectPages` to site/llms helpers ([#108](https://github.com/AnswerDotAI/fastship/pull/108)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.55
 
 ### Breaking Changes
