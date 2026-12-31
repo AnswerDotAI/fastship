@@ -315,5 +315,5 @@ def _refresh_modidx(cfg):
     project = ProjectPages(cfg.root, SiteFiles(cfg.ship_path, excl), dest, excl, cfg.data, cfg.ship)
     if not project.exports and 'fastship' not in eps and not (dest/'_modidx.py').is_file(): return
     settings = modidx_settings(cfg)
-    tree = page_catalog(Site(project.pages(), **cfg.ship), project.urls, dest)
+    tree = page_catalog(Site(project.pages(), **cfg.ship), project)
     return write_modidx(dest, _project_syms(project), settings, docs=tree)

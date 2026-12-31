@@ -225,8 +225,7 @@ def _tag_release(cfg: ShipConfig, version_src) -> str:
     if _tracked_changes(g): raise CliError("Uncommitted changes: commit or stash before releasing")
     if cfg.pyproject is not None:
         rels = _stage_exports(g)
-        if rels and g.diff("--cached", "--name-only", "--", *rels).stdout:
-            g.commit("--only", "-m", "update generated files", "--", *rels)
+        if rels and g.diff("--cached", "--name-only", "--", *rels).stdout: g.commit("--only", "-m", "update generated files", "--", *rels)
     tag = f"v{version}"
     if _skips_ci(g): g.commit("--allow-empty", "-m", f"release {tag}")
     _push_tag(g, tag, cfg.branch)
@@ -261,8 +260,7 @@ class Release:
         self.gh = _gh_api(token, self.cfg.root, owner, repo)
 
     async def _issue_section(self, label, title, since):
-        from ghapi.page import paged
-        pages = paged(self.gh.issues.list_for_repo, state="closed", sort="created", since=since, labels=label, per_page=100)
+        pages = self.gh.issues.list_for_repo.pages(state="closed", sort="created", since=since, labels=label, per_page=100)
         lines = [_issue_txt(o) async for page in pages for o in page if _closed_since(o, since)]
         if lines: return f"### {title}\n\n" + "\n".join(lines)
 
