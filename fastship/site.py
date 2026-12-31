@@ -381,7 +381,7 @@ class ProjectPages:
         from fastship.doclinks import notebook_exports
         from fastship.pydocs import _module_pages
         self.inputs, self.proj, self.settings = inputs, Path(proj).expanduser().resolve(), settings
-        pkg = Path(pkg_path).resolve() if pkg_path else None
+        self.pkg = pkg = Path(pkg_path).resolve() if pkg_path else None
         self.sources = {nm:(py,m) for nm,py,m in pkg_sources(pkg, pkg.name, public_only=False) if py} if pkg else {}
         self.exports = notebook_exports(self.sources, inputs)
         self.modules, self.auto = _module_pages(self, pkg and pkg.name, data=data, excl=L(excl))

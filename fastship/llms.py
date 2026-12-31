@@ -23,7 +23,7 @@ from fastcore.pyparse import parse_py_file
 from fastcore.script import call_parse
 from pyskills.core import _first_para, _mod_docstr, norm_docs, render_docs
 
-from .config import _index_mdoc, _parse_order, docs_base_url, get_config, page_nm
+from .config import _parse_order, docs_base_url, get_config, page_nm
 from .pydocs import py_frontmatter
 
 __all__ = ['doc_meta', 'docs_tree', 'parse_skill', 'pkg_llms', 'project_llms', 'llms_cli']
@@ -109,13 +109,13 @@ def _nav_to_tree(items: list[dict], url2mod: dict, excl: set[str], url_fn) -> tu
     return top, subs
 
 
-def page_catalog(site, mod_urls, pkg_path=None, url_fn=_href_md):
+def page_catalog(site, project, url_fn=_href_md):
     "Project the visible sidebar onto the published catalog. An explicit empty selection suppresses module discovery."
     ship = site.settings
     excl = {str(x).strip('/').lower() for x in L(ship.get('llms_exclude'))}
-    top, subs = _nav_to_tree(site.sidebar_items, {u:m for m,u in mod_urls.items()}, excl, url_fn)
+    top, subs = _nav_to_tree(site.sidebar_items, {u:m for m,u in project.urls.items()}, excl, url_fn)
     docs = ({'Docs': top} if top else {}) | subs
-    tree = norm_docs(docs, pkg_path, mod_urls={}, extra=ship.get('llms_extra'), exclude=excl)
+    tree = norm_docs(docs, project.pkg, mod_urls={}, extra=ship.get('llms_extra'), exclude=excl)
     if tree or excl or ship.get('sidebar_links') is not None or ship.get('draft_mode'): return tree
 
 
@@ -123,7 +123,7 @@ def docs_tree(
     root: str | Path, # Project or site root directory
     docs_dir: str | Path = None, # Content directory (`ship/`, `nbs/`, `docs/`, or `.`)
     *,
-    discovered: tuple = None, # (pages, module URLs) from SiteSource.discover instead of scanning docs_dir
+    discovered = None, # Reuse the `ProjectPages` from `SiteSource.project_pages()` instead of scanning docs_dir
     url_fn: callable = None, # Maps HTML dest path to published Markdown URL (defaults to `.md`)
     sidebar_links: list = None, # Optional explicit reading order overriding site config
     llms_exclude: list | set = None, # Optional section/path names excluded from `llms.txt`
@@ -132,14 +132,12 @@ def docs_tree(
 ) -> dict:
     "Resolve project docs into `{section: items | {desc?, items?, Sub: ...}}` from the single site reading order."
     from .site import Site, SiteSource
-    src = SiteSource(root) if discovered is None or settings is None else None
-    ship = src.ship if settings is None else settings
-    if discovered is None: discovered = src.discover(docs_dir, settings)
+    project = discovered or SiteSource(root).project_pages(docs_dir, settings)
+    ship = ifnone(settings, project.settings)
     if sidebar_links is not None: ship = ship | {'sidebar_links': sidebar_links}
     if llms_extra is not None: ship = ship | {'llms_extra': llms_extra}
     if llms_exclude is not None: ship = ship | {'llms_exclude': llms_exclude}
-    pages, mod_urls = discovered
-    return page_catalog(Site(pages, **ship), mod_urls, url_fn=url_fn or _href_md) or {}
+    return page_catalog(Site(project.pages(), **ship), project, url_fn or _href_md) or {}
 
 
 """## Building `llms.txt`
@@ -238,7 +236,7 @@ def project_llms(
     ship_path: str | Path = None, # Optional content directory override (defaults to `cfg.ship_path`)
     *,
     pkg_path: str | Path = None, # Optional package directory override
-    discovered: tuple = None, # (pages, module URLs) from SiteSource.discover instead of scanning the project
+    discovered = None, # Reuse the `ProjectPages` from `SiteSource.project_pages()` instead of scanning the project
     ship: dict = None, # Optional parsed fastship settings dict
 ) -> tuple[dict[str, str], dict | None]: # `({filename: content}, docs_for_modidx)`
     "Build the project's `llms.txt` and `llms-*.txt` files in memory from the single page list."
@@ -246,29 +244,22 @@ def project_llms(
     ddir = Path(ship_path).expanduser().resolve() if ship_path else cfg.ship_path
     if ddir and (ddir/'llms.txt').is_file(): return {'llms.txt': (ddir/'llms.txt').read_text(encoding='utf-8')}, None
     from .site import Site, SiteSource
-    ship = ifnone(ship, cfg.ship)
     if data is None and cfg.pyproject: data = cfg.data
     src = SiteSource(cfg.root, data=data, pkg_path=pkg_path or cfg.pkg_path)
-    src.docs = ddir
-    project = src.project_pages(ddir, ship) if discovered is None else None
-    if project: pages, mod_urls = (project.pages() if src.proj else project.inputs.pages), project.urls
-    else: pages, mod_urls = discovered
+    project = discovered or src.project_pages(ddir, ship)
+    ship = ifnone(ship, project.settings)
+    pages = project.pages() if src.proj else project.inputs.pages
     url = docs_base_url(cfg.root, src.data, ship) if base_url is None else base_url
     site = Site(pages, **(ship | dict(site_url=url, description=cfg.description)))
-    return _page_llms(src, site, project, mod_urls)
+    return _page_llms(src, site, project)
 
 
-def _page_llms(src, site, project, mod_urls=None):
+def _page_llms(src, site, project):
     if src.proj is None: return _site_llms(site)
     ship = site.settings
-    if project:
-        mod_urls, sources, intro = project.urls, project.sources, project.intro
-    else:
-        sources = {}
-        intro = _index_mdoc(src.docs / ship.get('readme_nb', 'index.ipynb')) if src.docs else ''
-    tree = page_catalog(site, mod_urls, src.pkg)
-    txt, comps = pkg_llms(src.pkg or src.proj, ship.get('site_url', ''), mod_urls, tree,
-        summary=ship.get('description', '') if intro else '', body=intro, sources=sources)
+    tree = page_catalog(site, project)
+    txt, comps = pkg_llms(project.pkg or project.proj, ship.get('site_url', ''), project.urls, tree,
+        summary=ship.get('description', '') if project.intro else '', body=project.intro, sources=project.sources)
     return ({'llms.txt': txt} if txt else {}) | comps, tree
 
 
