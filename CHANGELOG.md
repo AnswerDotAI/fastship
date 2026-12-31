@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.1.55
+
+### Breaking Changes
+
+- Share project page discovery and preserve Quarto source filenames ([#107](https://github.com/AnswerDotAI/fastship/pull/107)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.1.54
 
 ### Bug Fixes
