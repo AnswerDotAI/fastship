@@ -277,12 +277,12 @@ class Rendered:
 
 # %% #8bdd6673
 @patch
-def to_html(self:Doc, link=None, **kwargs):
+def to_html(self:Doc, link=None, toc=True, **kwargs):
     "Render HTML with an optional link-rewriting callable; pass `kwargs` to `mdhtml2html`"
     doc = self.document.map_urls(lambda url, image: link(url)) if link else self.document
-    html = mdhtml2html(doc, toc=True, unlisted_divs=('panel-tabset',), **kwargs)
-    toc, sep, body = html.partition('</nav>') if html.startswith('<nav') else ('', '', html)
-    return Rendered(_margin_groups(body), toc+sep, html.warnings)
+    html = mdhtml2html(doc, toc=toc, unlisted_divs=('panel-tabset',), **kwargs)
+    nav, sep, body = html.partition('</nav>') if toc and html.startswith('<nav') else ('', '', html)
+    return Rendered(_margin_groups(body), nav+sep, html.warnings)
 
 # %% #2c318121
 def _els(n):

@@ -90,14 +90,13 @@ def page_body(
     side=None,         # Right-hand panel: a table of contents (HTML str) or category filters (`FT`)
     side_label:str='On this page', # Heading for the right-hand panel
     footer=None,       # Site footer (`FT` or HTML)
-    custom:bool=False, # Use the full-width custom layout without sidebars or prose typography
+    page_layout:str=None, # `full` widens the article; `custom` also hides sidebars and disables prose typography
     actions=None,      # Page actions, such as the Markdown link, shown below the side panel
-    full:bool=False,   # Use the full-width article layout (keeps sidebars and prose typography)
     discoverable:bool=True, # Include `<main>` in Pagefind search?
     toc_depth:int=None, # Heading levels to show, counting the page title (None keeps all)
 ):
     "Assemble the page body as a tuple of `FT` elements with collapsible navigation and side panel"
-    if custom: navigation, side, actions = None, None, None
+    if (custom := page_layout=='custom'): navigation, side, actions = None, None, None
     nav = Details(Summary('Site navigation'), _frag(navigation), cls='site-nav', open=True) if navigation else None
     if isinstance(side, str):
         html = trim_toc(side, None if toc_depth is None else toc_depth-1, side_label)
@@ -106,7 +105,7 @@ def page_body(
     acts = [a for a in _frags(actions) if a is not None]
     act_div = Div(*acts, cls='page-actions') if acts else None
     aside = Aside(panel, act_div, cls='page-side') if (panel or act_div) else None
-    layout = 'page-layout custom-layout' if custom else ('page-layout full-layout' if full else 'page-layout')
+    layout = f'page-layout {page_layout}-layout' if page_layout in ('custom','full') else 'page-layout'
     main = Main(*_frags(content), cls='custom' if custom else None, prose=not custom,
         data_pagefind_ignore=None if discoverable else 'all')
     return tuple(o for o in (_frag(header), Div(nav, aside, main, cls=layout), _frag(footer), PagefindModal()) if o is not None)

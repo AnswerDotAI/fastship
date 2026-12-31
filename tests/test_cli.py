@@ -9,7 +9,7 @@ from fastcore.pyparse import parse_py_file
 from fastship.config import SHIP_KEYS, read_ship_cfg, toml_set
 from fastship.export import ship_export
 from fastship.llms import docs_tree, project_llms
-from fastship.pages import Page, SiteFiles
+from fastship.pages import Page
 from fastship.scaffold import ship_new
 from fastship.pydocs import py_page_specs
 from fastship.site import PAGE_KEYS, SITE_KEYS, Site, SiteSource, discover_project_pages, unknown_keys
@@ -172,13 +172,15 @@ def test_py_page_placement_and_order(tmp_path):
     (ship/'03d_diff.md').write_text('# Existing')
     assert 'demo.diff' not in py_page_specs(tmp_path, pkg, docs_dir=ship, api_dir='api')
     (ship/'guide.md').write_text('---\nmodule: demo.diff\n---\n')
+    assert py_page_specs(tmp_path)['demo.diff'][1].dest == 'guide.html'
+    assert discover_project_pages(tmp_path)[1]['demo.diff'] == 'guide.md'
     pages, urls = discover_project_pages(tmp_path, ship, pkg, excl=['03*.md','guide.md','ref/*.md'], settings=cfg)
     assert urls == {'demo.custom':'guides/notes.md', 'demo.diff':'diff.md'} and 'diff.html' in pages.attrgot('dest')
 
 
 def test_live_source_links():
     src = SiteSource(Path(__file__).parents[1])
-    proc, _, pages, _ = src._proj_setup(src.ship, SiteFiles(src.docs))
+    proc, _, pages = src._proj_setup(src.project_pages())
     assert any('/fastship/doclinks.py#L' in text for _,text in pages)
     assert '/fastship/maker.py#L' in proc.nl.code('fastship.maker.ModuleMaker')
 

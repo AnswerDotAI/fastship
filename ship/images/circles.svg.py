@@ -46,11 +46,12 @@ class Generator:
         return Circle(c=inner_center, r=r)
 
     def iter_elements(self):
-        assert self.inner().r < self.outer.r
+        inner = self.inner()
+        assert inner.r < self.outer.r
         yield self.outer.render(fill="white")
         circles_count = randint(self.min_circles, self.max_circles)
-        min_distance = math.ceil(self.inner().min_distance(Point(self.outer.r, self.outer.r)))
-        circles = [self.inner()]
+        min_distance = math.ceil(inner.min_distance(self.outer.c))
+        circles = [inner]
         for _ in range(circles_count):
             for _ in range(40):
                 circle = self.get_random_circle(min_distance, circles)

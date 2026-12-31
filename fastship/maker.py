@@ -50,7 +50,7 @@ def make_all(self:ModuleMaker, cells):
     return L(assigns + syms + all_vals).unique()
 
 # %% #ea782f32
-def make_code_cells(*ss): return dict2nb({'cells':L(ss).map(mk_cell)}).cells
+def make_code_cells(*ss): return new_nb(ss).cells
 
 # %% #a2546836
 def relative_import(name, fname, level=0):

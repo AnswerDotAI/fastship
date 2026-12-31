@@ -60,10 +60,12 @@ def _get_exps(mod: str) -> dict[str, int]:
 
 
 def _linked_syms(syms, blob, base='/'):
+    def link(u): return urljoin(base, u) if isinstance(u, str) and u and not u.startswith('#') else u
     def qualify(mod, target):
-        if not isinstance(target, tuple): return target
-        page, py = target
-        return urljoin(base, page), mod, urljoin(blob, py) if blob and py else ''
+        if not isinstance(target, tuple): return link(target)
+        page = link(target[0])
+        if blob is None: return (page, *target[1:])
+        return page, mod, urljoin(blob, target[1]) if blob and target[1] else ''
     return {mod:{name:qualify(mod, v) for name,v in d.items()} for mod,d in syms.items()}
 
 
@@ -74,14 +76,6 @@ def _qual_syms(entries: dict, local: bool) -> dict:
     url = settings.get('git_url')
     blob = f'{url.rstrip("/")}/blob/{settings["branch"]}/' if url else ''
     return {'syms': _linked_syms(entries['syms'], blob, base.rstrip('/') + '/'), 'settings': settings}
-
-
-def _local_extra(extra: dict) -> dict:
-    def _url(u):
-        if isinstance(u, str) and u and not u.startswith(('http://', 'https://', '/', '#')): return '/' + u
-        return u
-    def _norm(v): return (_url(v[0]), *v[1:]) if isinstance(v, tuple) else _url(v)
-    return {mod: {k: _norm(v) for k, v in d.items()} for mod, d in extra.items()}
 
 
 def _add_short_names(syms, modules, skip_mods):
@@ -135,6 +129,7 @@ class DocLookup:
         ns: dict = None, # Optional namespace dict to resolve module import aliases (e.g. `np.array`)
         extra: dict = None, # Optional live `{mod: {sym: (doc_path, py_path)}}` mapping overriding installed entry points
         local_libs=(), # Package names whose doc links emit root-relative `/...` URLs for the site `Linker`
+        repo_blob:str=None, # Source URL base for the Python paths in `extra`
     ):
         if strip_libs is None:
             cfg = get_config()
@@ -143,7 +138,7 @@ class DocLookup:
         skip = frozenset(listify(skip_mods))
         self.entries, self.syms = _build_lookup_table(_lib_names(strip_libs), incl, skip, _lib_names(local_libs))
         if extra:
-            norm = _local_extra(extra)
+            norm = _linked_syms(extra, repo_blob)
             flat = merge(*norm.values())
             _add_short_names(flat, norm, skip)
             self.syms = self.syms | flat
@@ -284,39 +279,30 @@ def _py_cells(p, txt):
         cells.append((parts[0][1:], code.removesuffix('\n')))
     return m.group(1) if m else '', cells
 
-def notebook_exports(pkg_path, inputs):
+def notebook_exports(sources, inputs):
     "Map exported modules to their selected HTML destination, Python path and source."
     if not inputs.notebooks: return {}
-    root, exports = Path(pkg_path).resolve(), {}
     pages = {inputs.root / p.rel: p.dest for p in inputs.docs}
-    for py in sorted(root.rglob('*.py')):
-        if py.name.startswith('_'): continue
-        text = py.read_text(encoding='utf-8')
-        if not (m := _RE_SRC_NB.search(text)): continue
-        if dest := pages.get((py.parent / m[1]).resolve()):
-            name = '.'.join(py.relative_to(root.parent).with_suffix('').parts)
-            exports[name] = dest, py, text
+    exports = {}
+    for name, (py, mod) in sources.items():
+        if py.name.startswith('_') or not (m := _RE_SRC_NB.search(mod.source)): continue
+        if dest := pages.get((py.parent / m[1]).resolve()): exports[name] = dest, py, mod.source
     return exports
 
 
-def _nb_syms(mod_name, loc, rel, text):
-    _, cells = _py_cells(rel, text)
-    d = {}
-    def _stor(nm):
-        for n in L(nm): d[f'{mod_name}.{n}'] = (f'{loc}#{n.lower()}', rel.as_posix())
-    for _,code in cells:
-        m = parse_py(code)
-        for sym in m.defs: _stor(patch_name(sym))
-        for cls in m.classes:
-            for sub in cls.defs: _stor(sub.qualname)
-    return {mod_name: d} if d else {}
+def _nb_symbols(mod):
+    for sym in mod.defs: yield from L(patch_name(sym))
+    for cls in mod.classes:
+        for sub in cls.defs: yield sub.qualname
 
 
-def _project_syms(project, blob=''):
+def _project_syms(project):
     syms = mod_syms(project.modules)
-    for name, (loc, py, text) in project.exports.items():
-        syms.update(_nb_syms(name, loc, py.relative_to(project.proj), text))
-    return _linked_syms(syms, blob) if blob else syms
+    for name, (loc, py, _) in project.exports.items():
+        rel = py.relative_to(project.proj).as_posix()
+        entries = {f'{name}.{n}': (f'{loc}#{n.lower()}', rel) for n in _nb_symbols(project.sources[name][1])}
+        if entries: syms[name] = entries
+    return syms
 
 
 def _refresh_modidx(cfg):

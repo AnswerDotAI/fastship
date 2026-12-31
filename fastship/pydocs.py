@@ -13,12 +13,11 @@ import functools, importlib, inspect, types, yaml
 from pathlib import Path
 
 from fastcore.utils import *
-from fastcore.basics import _clsmethod
 from fastcore.docments import MarkdownRenderer, split_first_para
 from fastcore.pyparse import PyMod, parse_py, parse_py_file
 from mdhtml import blocks, rewrite
-from pyskills.core import _first_para, mod_items, pkg_sources
-from .config import _order_tuple, docs_base_url, find_pkg_path, project_defaults, read_ship_cfg, snake_keys
+from pyskills.core import _first_para, mod_items, has_public_api
+from .config import _order_tuple, docs_base_url, project_defaults, snake_keys
 
 __all__ = [
     'DocRenderer', 'py_frontmatter', 'py_fences', 'clean_doc_md',
@@ -135,10 +134,9 @@ def _obj_items(name, obj):
     if not isinstance(obj, type): return
     for n, raw in vars(obj).items():
         if n.startswith('_'): continue
-        if isinstance(raw, functools.cached_property): member = raw.func
-        elif isinstance(raw, (classmethod, _clsmethod, types.ClassMethodDescriptorType)): member = getattr(obj, n)
+        if isinstance(raw, (classmethod, types.ClassMethodDescriptorType)): member = getattr(obj, n)
         elif isinstance(raw, staticmethod): member = raw.__func__
-        elif isinstance(raw, (property, types.GetSetDescriptorType, types.MemberDescriptorType, types.MethodDescriptorType,
+        elif isinstance(raw, (property, functools.cached_property, types.GetSetDescriptorType, types.MemberDescriptorType, types.MethodDescriptorType,
             types.FunctionType, types.BuiltinFunctionType)): member = raw
         else: continue
         yield f'{name}.{n}', member
@@ -305,30 +303,31 @@ def py_page_specs(
     root: str | Path, # Project root directory
     pkg_path: str | Path = None, # Package directory (inferred from `pyproject.toml` when omitted)
     docs_dir: str | Path = None, # Docs or notebooks directory to check for existing/covered pages
-    excl: set | list = (), # Relative paths or directory names to exclude
+    excl: set | list = None, # Relative paths or directory names to exclude
     data: dict = None, # Optional parsed `pyproject.toml` mapping
     api_dir: str = None, # Default directory for `.py` pages (`""` for root; defaults to `api-dir` config or `"api"`)
     pages: list = None, # Discovered pages instead of scanning `docs_dir`
 ) -> dict: # Module name to (relative Python source path, Page), including hand-written pages
     "Discover uncovered and covered `.py` modules and their page frontmatter via AST without importing package code."
-    root = Path(root).expanduser().resolve()
-    if data is None: data = (root/'pyproject.toml').read_toml() if (root/'pyproject.toml').is_file() else {}
-    if pkg_path is None:
-        try: pkg_path = find_pkg_path(root, data)
-        except FileNotFoundError: return {}
-    pkg_path = Path(pkg_path).expanduser().resolve()
-    if not pkg_path.is_dir(): return {}
-    if pages is None:
-        from .pages import discover_pages
-        pages = discover_pages(docs_dir, exclude=excl)
-    excl = set(L(excl))
-    pkg_name = pkg_path.name
-    skip = {f'{pkg_name}.skill', f'{pkg_name}.guidance'}
-    sources = {nm:(py,m) for nm,py,m in pkg_sources(pkg_path, pkg_name) if py and nm not in skip}
-    covered, existing = _covered_mods(pages, sources)
+    from .site import SiteSource
+    src = SiteSource(root, pkg_path=pkg_path, data=data)
+    settings = src.ship.copy()
+    if excl is not None: settings['exclude'] = excl
+    if api_dir is not None: settings['api_dir'] = api_dir
+    return src.project_pages(docs_dir, settings, pages=pages).modules
+
+
+def _module_pages(project, pkg, *, data, excl):
+    "Pair public modules with authored pages before choosing destinations for automatic pages."
+    if not pkg: return {}, []
+    skip = {f'{pkg}.skill', f'{pkg}.guidance'}
+    sources = {nm:(py,m) for nm,(py,m) in project.sources.items() if nm not in skip and has_public_api(m)}
+    covered, existing = _covered_mods(project.inputs.pages, sources)
+    for nm,page in covered.items(): page.module_doc = _ModuleDoc(nm, *sources[nm], meta={})
     skills = {v.split(':')[0] for v in (nested_idx(data, 'project', 'entry-points', 'pyskills') or {}).values()}
-    if api_dir is None: api_dir = read_ship_cfg(root, data)[0].get('api_dir', 'api')
-    skip = covered.keys() | (skills - {pkg_name})
-    auto = {nm:p for nm,(py,m) in sources.items() if nm not in skip and (p := _module_spec(nm, py, m, pkg_name, api_dir, existing, excl))}
-    modules = dict(sorted(auto.items(), key=lambda o: (_order_tuple(o[1].meta.get('order'), float('inf')), o[0]))) | covered
-    return {nm:(sources[nm][0].relative_to(root).as_posix(), page) for nm,page in modules.items()}
+    api_dir = project.settings.get('api_dir', 'api')
+    skip = covered.keys() | (skills - {pkg})
+    auto = {nm:p for nm,(py,m) in sources.items() if nm not in skip and (p := _module_spec(nm, py, m, pkg, api_dir, existing, excl))}
+    auto = dict(sorted(auto.items(), key=lambda o: (_order_tuple(o[1].meta.get('order'), float('inf')), o[0])))
+    modules = {nm:(sources[nm][0].relative_to(project.proj).as_posix(), page) for nm,page in (auto | covered).items()}
+    return modules, list(auto.values())

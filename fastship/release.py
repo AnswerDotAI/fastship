@@ -4,6 +4,8 @@ Pure-Python packages build and publish locally with `uv build --clear` and `uv p
 
 For a standalone site, set `release = "tag"` in `ship.toml` before running `ship-pages`. Commit and push the site, then run `ship-release` to deploy that revision with a UTC timestamp tag (`vYYYYMMDD-HHMMSS`). Fastship pushes only the tag.
 
+To redeploy a site after a dependency update with no source changes, run `git commit --allow-empty -m "Rebuild site with updated dependencies"`, then `git push` and `ship-release`. The GitHub Pages action uses the commit SHA as its build ID. If you tag the same commit again, GitHub can report success while still serving the old site.
+
 ```bash
 ship-release
 ship-release --yes --no-editor

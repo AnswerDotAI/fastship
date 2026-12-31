@@ -8,8 +8,8 @@ Python callers use `migrate_quarto(path)` and receive the source-to-destination 
 
 `ship-migrate-quarto` handles the mechanical Quarto and `nbdev` conversions in place (commit or back up first):
 
-- Renames static `.qmd` files (without `{python}` fences) to `.md` and updates relative `.qmd` and `.html.md` links to `.md`.
-- Converts `{mermaid}` fences to `mermaid`, wraps HTML embeds in `{=html}` fences, and adds trailing slashes to directory aliases. Review embedded scripts before publishing.
+- Keeps `.qmd` documents and links to them in place. Rewrites `.html.md` links to `.md` for Fastship's Markdown copies.
+- Converts `{mermaid}` fences to `mermaid` and wraps HTML embeds in `{=html}` fences. Review embedded scripts before publishing.
 - Converts `::: {.content-visible when-format=... / unless-format=...}` blocks to `{{#html}}` / `{{#md}}` / `{{^...}}` conditionals and callout `title="..."` attributes to leading `## Title` headings.
 - Moves `subtitle` or legacy `summary` frontmatter keys to `description` and converts leading notebook `raw` YAML frontmatter cells to Markdown.
 - Converts citations and a single local `bibliography: references.bib` in `.md` and `.qmd` files to mdhtml's inline format. Install `mdhtml[bibtex]` first. To convert bibliographies alone, run `ship-clean --bibtex`.
@@ -35,7 +35,6 @@ from fastcore.xtras import frontmatter
 from mdhtml import blocks, rewrite
 from .config import CFG_FILE, PYPROJ, edit_toml, is_uv_workspace, read_ship_cfg
 from .pages import source_files
-from .pydocs import py_fences
 from .site import DEFAULT_OUT
 
 __all__ = ['repl_qmd_links', 'repl_html_md_links', 'repl_content_visible', 'repl_callout_titles', 'repl_frontmatter_keys',
@@ -164,7 +163,7 @@ def _dump_fm(fm, body):
     return f'---\n{yaml.dump(fm, sort_keys=False, allow_unicode=True, width=10**9)}---\n\n{body}'
 
 def repl_frontmatter_keys(s):
-    r"""Move Quarto's `subtitle`, or a legacy `summary`, to `description` if absent, and add a trailing slash to extensionless directory aliases.
+    r"""Move Quarto's `subtitle`, or a legacy `summary`, to `description` if absent.
 
     Fastship reads Quarto's other frontmatter keys as they are (`toc-depth`, `page-layout`, `categories`) and displays `description` under the title where Quarto displays `subtitle`.
 
@@ -174,11 +173,11 @@ def repl_frontmatter_keys(s):
     ```
     """
     fm,body = frontmatter(s)
-    new = fm.copy()
-    if 'description' not in fm and (old := first(k for k in ('subtitle','summary') if k in fm)): new['description'] = new.pop(old)
-    if aliases := fm.get('aliases'):
-        new['aliases'] = [a if a.endswith('/') or Path(a).suffix else a+'/' for a in listify(aliases)]
-    return _dump_fm(new, body) if new!=fm else s
+    if 'description' in fm: return s
+    old = first(k for k in ('subtitle','summary') if k in fm)
+    if not old: return s
+    fm['description'] = fm.pop(old)
+    return _dump_fm(fm, body)
 
 def _apply_procs(txt, procs):
     for p in procs: txt = p(txt)
@@ -300,25 +299,22 @@ def _migrate_project(doc, proj, extra_cfg, source=None):
     has_nb = isinstance(tool, dict) and 'nbdev' in tool
     eps = nested_idx(doc, 'project', 'entry-points')
     has_ep = isinstance(eps, dict) and 'nbdev' in eps
-    if not (has_ep or has_nb or extra_cfg): return False
     if has_nb or extra_cfg:
         for folder in {proj,source}:
             if folder and (folder/CFG_FILE).is_file(): raise FileExistsError(f"Cannot migrate {proj/PYPROJ} settings while {folder/CFG_FILE} already exists")
+        cleaned = _nbdev_settings(tool.pop('nbdev')) if has_nb else {}
+        fs_tbl = doc.setdefault('tool', tomlkit.table()).setdefault('fastship', tomlkit.table())
+        for k,v in (cleaned | (extra_cfg or {})).items(): fs_tbl.setdefault(k, v)
     if has_ep:
         old_ep = dict(eps.pop('nbdev'))
         fs_ep = eps.setdefault('fastship', tomlkit.table())
         for k,v in old_ep.items(): fs_ep.setdefault(k, v)
-    if has_nb or extra_cfg:
-        cleaned = _nbdev_settings(tool.pop('nbdev')) if has_nb else {}
-        fs_tbl = doc.setdefault('tool', tomlkit.table()).setdefault('fastship', tomlkit.table())
-        for k,v in (cleaned | (extra_cfg or {})).items(): fs_tbl.setdefault(k, v)
-    return True
+    return bool(has_ep or has_nb or extra_cfg)
 
 def _convert_sources(path, extra_moves):
     "Convert and rename the documents under `path`, returning the rename mapping."
     sources = [path/o for o in source_files(path)]
-    moves = {s:s.with_suffix('.md') for s in sources if s.suffix=='.qmd' and not py_fences(s.read_text(encoding='utf-8'), nested=True)}
-    moves.update({s:s.with_name(s.name.removesuffix('.qmd.py') + '.md.py') for s in sources if s.name.endswith('.qmd.py')})
+    moves = {s:s.with_name(s.name.removesuffix('.qmd.py') + '.md.py') for s in sources if s.name.endswith('.qmd.py')}
     moves.update(extra_moves or {})
     destinations = set()
     for new in map(Path.resolve, moves.values()):
@@ -364,18 +360,18 @@ def migrate_quarto(
     has_nb = proj and (ny.is_file() or nested_idx(py_data, 'tool', 'nbdev') is not None)
     source_cfg = read_ship_cfg(root, py_data if root==proj else None)[1]
     project_cfg = read_ship_cfg(proj, py_data)[1] if proj and proj != root else source_cfg
-    target = None
     if has_nb:
         if not (qy.is_file() or ny.is_file()): raise FileNotFoundError(qy)
-        if _migrate_project(py_data, proj, _nbdev_quarto_cfg(root, proj), root):
-            target, cfg = proj/PYPROJ, py_data
-    elif not (source_cfg or project_cfg):
+        _migrate_project(py_data, proj, _nbdev_quarto_cfg(root, proj), root)
+        target, cfg = proj/PYPROJ, py_data
+    elif source_cfg or project_cfg: return _convert_sources(root, extra_moves)
+    else:
         if not qy.is_file(): raise FileNotFoundError(qy)
-        if cfg := quarto_config(read_quarto_config(qy)): target = root/CFG_FILE
+        target, cfg = root/CFG_FILE, quarto_config(read_quarto_config(qy))
 
-    if target: text = tomlkit.dumps(cfg)
+    text = tomlkit.dumps(cfg)
     moves = {} if has_nb and not qy.is_file() else _convert_sources(root, extra_moves)
-    if target: write_if_changed(target, text)
+    write_if_changed(target, text)
     return moves
 
 "## Command line"

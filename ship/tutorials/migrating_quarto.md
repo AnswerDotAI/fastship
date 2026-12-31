@@ -19,9 +19,10 @@ ship-migrate-quarto
 `ship-migrate-quarto`:
 
 - Copies basic `_quarto.yml` and `[tool.nbdev]` site settings into `ship.toml` or `[tool.fastship]` (renaming `[project.entry-points.nbdev]` to `[project.entry-points.fastship]` while preserving custom providers).
-- Renames static `.qmd` files to `.md`, rewrites `.qmd` and `.html.md` links to `.md`, converts `::: {.content-visible}` blocks to `{{#html}}`/`{{#md}}` conditionals, moves callout `title="..."` attributes to `## Title`, converts notebook raw YAML frontmatter cells to Markdown, and normalizes `subtitle`/`summary` to `description`.
+- Keeps `.qmd` filenames and links to them. Rewrites `.html.md` links to `.md` for Fastship's Markdown copies.
+- Converts `::: {.content-visible}` blocks to `{{#html}}`/`{{#md}}` conditionals, moves callout `title="..."` attributes to `## Title`, converts notebook raw YAML frontmatter cells to Markdown, and normalizes `subtitle`/`summary` to `description`.
 - Converts `{mermaid}` fences to `mermaid` and wraps HTML embeds in `{=html}` fences. Review scripts and forms before publishing.
-- Adds trailing slashes to extensionless aliases. For example, `/news` becomes `/news/` to keep the redirect at `news/index.html`. An explicit `/news.html` stays unchanged.
+- Leaves aliases unchanged. Both `/news` and `/news/` create `news/index.html`. Use `/news.html` for a redirect at `news.html`.
 - Leaves navbars, sidebars, drafts, `freeze`, CSS, and directory renames (`nbs/` -> `ship/`, or explicit `ship-path`) for manual review.
 
 After converting, run `ship-docs` and `ship-preview` to verify the built site. See the full [migration reference and AI checklist](../api/migrate.html) (or `doc(fastship.migrate)` in Python) for step-by-step verification checks.
