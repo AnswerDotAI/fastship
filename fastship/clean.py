@@ -12,7 +12,7 @@ from pathlib import Path
 from warnings import warn
 
 from fastcore.basics import nested_idx
-from fastcore.nbio import dict2nb, join_out, nb2dict, nb2str, repair_nb, write_nb
+from fastcore.nbio import cells2dict, dict2nb, join_out, nb2str, repair_nb, write_nb
 from fastcore.script import CliError, bool_arg, call_parse
 from fastcore.xtras import globtastic, rtoken_hex
 
@@ -81,7 +81,7 @@ def clean_nb(
     if names:
         nbo = dict2nb(nb)
         for c in nbo.cells: c.directives_to_meta(names)
-        nb['cells'] = nb2dict(nbo.cells, k='cells')
+        nb['cells'] = cells2dict(nbo.cells)
     metadata_keys = {"kernelspec", "jupytext", "doc", "widgets", "nbdev"}
     if allowed_metadata_keys: metadata_keys.update(allowed_metadata_keys)
     cell_metadata_keys = {"nbdev"}

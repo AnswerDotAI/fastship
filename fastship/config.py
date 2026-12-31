@@ -243,8 +243,8 @@ def _manifest_meta(root: Path, data: dict, ship: dict) -> dict:
     urls = _urls(proj)
     owner, repo = _repo_slug(root, urls)
     git_u = (urls.get("repository") or urls.get("source") or (gh_url(owner, repo) if owner and repo else "")).rstrip("/")
-    doc_u = ship.get("site_url") or _docs_url(root, urls, (owner, repo))
-    u = urlparse(doc_u or "")
+    doc_u = _docs_url(root, urls, ship, (owner, repo))
+    u = urlparse(doc_u)
     doc_host = f"{u.scheme}://{u.netloc}" if u.scheme and u.netloc else ""
     doc_baseurl = u.path.rstrip("/") or "/"
     return dict(lib_name=lib_name, title=str(ship.get("title") or lib_name),
@@ -547,12 +547,11 @@ def docs_base_url(
 ) -> str: # Published docs base URL ending with `/`, or `""` when unknown
     "Return the published docs base URL from `site-url`, the package manifest, or inferred GitHub Pages URL."
     root, data, ship = _proj_data(root, data, ship)
-    if site := ship.get("site_url"): return str(site).rstrip("/") + "/"
-    return _docs_url(root, _urls(_manifest_project(root, data)))
+    return _docs_url(root, _urls(_manifest_project(root, data)), ship)
 
 
-def _docs_url(root, urls, slug=None):
-    if doc := urls.get("documentation"): return doc.rstrip("/") + "/"
+def _docs_url(root, urls, ship, slug=None):
+    if doc := ship.get("site_url") or urls.get("documentation"): return str(doc).rstrip("/") + "/"
     owner, repo = slug or _repo_slug(root, urls)
     return pages_url(owner, repo) if owner and repo else ""
 

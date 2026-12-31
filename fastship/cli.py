@@ -195,9 +195,9 @@ def prepare():
     from .export import ship_export
     from .test import ship_test
     from .clean import ship_clean
-    ship_export.__wrapped__()
-    ship_test.__wrapped__()
-    ship_clean.__wrapped__()
+    ship_export()
+    ship_test()
+    ship_clean()
 
 
 @contextmanager

@@ -152,7 +152,10 @@ def parse_skill(
     path: str | Path, # Path to a `skill.py` file
 ) -> AttrDict: # `AttrDict(summary, body, docs, base_url)`
     "Parse `skill.py`'s docstring and literal `__docs__` / `__base_url__` via AST without importing it."
-    m = parse_py_file(path)
+    return _skill(parse_py_file(path))
+
+
+def _skill(m):
     p1, rest = split_first_para(m.doc or '')
     return AttrDict(summary=p1.strip(), body=rest.strip(),
         docs=m.literals.get('__docs__'), base_url=m.literals.get('__base_url__', ''))
@@ -166,8 +169,8 @@ def _mod_doc(mod_nm: str, pkg_dir: Path, pkg_name: str) -> str:
     return _mod_docstr(mod_nm)
 
 
-def _mod_line(nm: str, pkg_dir: Path, pkg_name: str, urls: dict, comps: dict) -> str:
-    doc = _mod_doc(nm, pkg_dir, pkg_name)
+def _mod_line(nm: str, pkg_dir: Path, pkg_name: str, urls: dict, comps: dict, sources: dict) -> str:
+    doc = sources[nm][1].doc if nm in sources else _mod_doc(nm, pkg_dir, pkg_name)
     summ = _first_para(doc)
     href = urls.get(nm, '')
     if not href and doc and ' '.join(doc.split()) != summ:
@@ -184,11 +187,14 @@ def pkg_llms(
     docs: dict = None, # Resolved project docs catalog (used as final when passed; else falls back to `skill.py` + autodiscovery)
     summary: str = '', # Fallback summary when `skill.py` is absent
     body: str = '', # Fallback body (e.g. exported index markdown) when `skill.py` is absent
+    *, sources: dict = None, # `ProjectPages.sources` for an already scanned package
 ) -> tuple[str, dict[str, str]]: # `(llms_txt, {companion_filename: content})`
     "Build `llms.txt` and pure-docstring companion files from `path/skill.py` (or `summary`/`body` fallback) without importing it."
     pkg_dir = Path(path).expanduser().resolve()
     sk_path = pkg_dir/'skill.py'
-    if sk_path.exists(): sk = parse_skill(sk_path)
+    sources = sources or {}
+    if sk_mod := sources.get(f'{pkg_dir.name}.skill'): sk = _skill(sk_mod[1])
+    elif sk_path.exists(): sk = parse_skill(sk_path)
     elif summary or body: sk = AttrDict(summary=summary, body=body, docs=None, base_url='')
     else: return '', {}
     pkg_name, urls, comps = pkg_dir.name, mod_urls or {}, {}
@@ -199,7 +205,7 @@ def pkg_llms(
     if base: parts.append(f'Base URL: {base}')
     if sk.body: parts.append(sk.body)
     sects = docs if docs is not None else norm_docs(sk.docs, pkg_dir, pkg_name, mod_urls=urls or None)
-    mod_fn = partial(_mod_line, pkg_dir=pkg_dir, pkg_name=pkg_name, urls=urls, comps=comps)
+    mod_fn = partial(_mod_line, pkg_dir=pkg_dir, pkg_name=pkg_name, urls=urls, comps=comps, sources=sources)
     parts.extend(render_docs(sects, mod_fn))
     return '\n\n'.join(parts) + '\n', comps
 
@@ -240,25 +246,29 @@ def project_llms(
     ddir = Path(ship_path).expanduser().resolve() if ship_path else cfg.ship_path
     if ddir and (ddir/'llms.txt').is_file(): return {'llms.txt': (ddir/'llms.txt').read_text(encoding='utf-8')}, None
     from .site import Site, SiteSource
-    src = SiteSource(cfg.root)
-    if pkg_path is not None: src.pkg = Path(pkg_path).expanduser().resolve()
-    if data is not None: src.data = data
     ship = ifnone(ship, cfg.ship)
-    if discovered is None: discovered = src.discover(ddir, ship)
+    if data is None and cfg.pyproject: data = cfg.data
+    src = SiteSource(cfg.root, data=data, pkg_path=pkg_path or cfg.pkg_path)
+    src.docs = ddir
+    project = src.project_pages(ddir, ship) if discovered is None else None
+    if project: pages, mod_urls = (project.pages() if src.proj else project.inputs.pages), project.urls
+    else: pages, mod_urls = discovered
     url = docs_base_url(cfg.root, src.data, ship) if base_url is None else base_url
-    pages, mod_urls = discovered
     site = Site(pages, **(ship | dict(site_url=url, description=cfg.description)))
-    return _page_llms(src.proj, ddir, src.pkg, site, mod_urls)
+    return _page_llms(src, site, project, mod_urls)
 
 
-def _page_llms(r, ddir, pkg_path, site, mod_urls):
-    if r is None: return _site_llms(site)
-    target, ship = pkg_path or r, site.settings
-    tree = page_catalog(site, mod_urls, pkg_path)
-    kw = dict(base_url=ship.get('site_url', ''), mod_urls=mod_urls, docs=tree)
-    if not (target/'skill.py').is_file() and ddir and ddir.is_dir():
-        if intro := _index_mdoc(ddir / ship.get('readme_nb', 'index.ipynb')): kw |= dict(summary=ship.get('description', ''), body=intro)
-    txt, comps = pkg_llms(target, **kw)
+def _page_llms(src, site, project, mod_urls=None):
+    if src.proj is None: return _site_llms(site)
+    ship = site.settings
+    if project:
+        mod_urls, sources, intro = project.urls, project.sources, project.intro
+    else:
+        sources = {}
+        intro = _index_mdoc(src.docs / ship.get('readme_nb', 'index.ipynb')) if src.docs else ''
+    tree = page_catalog(site, mod_urls, src.pkg)
+    txt, comps = pkg_llms(src.pkg or src.proj, ship.get('site_url', ''), mod_urls, tree,
+        summary=ship.get('description', '') if intro else '', body=intro, sources=sources)
     return ({'llms.txt': txt} if txt else {}) | comps, tree
 
 

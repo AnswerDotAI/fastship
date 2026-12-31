@@ -28,8 +28,8 @@ Docs: https://ship.fast.ai/api/site.md"""
 
 # %% auto #0
 __all__ = ['DEFAULTS', 'SRC_EXTS', 'DOC_EXTS', 'DEFAULT_OUT', 'SOCIAL', 'BLOCK_KEYS', 'SITE_KEYS', 'PAGE_KEYS', 'Site', 'Section',
-           'relhref', 'filter_nav', 'dest_href', 'page_index', 'resolve_nav', 'resolve_output', 'SiteSource',
-           'ProjectPages', 'discover_project_pages', 'Linker', 'alias_path', 'redirect_html', 'unknown_keys']
+           'relhref', 'alias_path', 'filter_nav', 'dest_href', 'page_index', 'resolve_nav', 'resolve_output',
+           'SiteSource', 'ProjectPages', 'discover_project_pages', 'Linker', 'redirect_html', 'unknown_keys']
 
 # %% #3e5dc2d7
 import mimetypes, posixpath, shutil, warnings
@@ -47,7 +47,7 @@ from mdhtml import mdhtml2dom
 from mdhtml.md2html import page as html_page
 from pagefind.index import PagefindIndex,IndexConfig
 from .config import (CFG_FILE, PYPROJ, SHIP_KEYS, _order_tuple, import_obj, is_uv_workspace, nbpath2html, snake_keys,
-    read_ship_cfg, ship_src_dir, find_pkg_path, project_defaults, repo_blob_base)
+    _index_mdoc, read_ship_cfg, ship_src_dir, find_pkg_path, project_defaults, repo_blob_base)
 from .core import *
 from .pages import *
 from .pages import _prefix_order, _exec_enabled
@@ -164,17 +164,18 @@ def _nav_item(o):
 @patch(as_prop=True)
 def sections(self:Site):
     "The site's root pages and recursive directory sections in the sidebar"
-    top, by_dir, idx_by_dir = L(), {}, {}
+    root, by_dir = Section('.', None, []), {}
     for p in self.pages:
         if not ((self.discoverable(p) or p.is_meta_index) and self.opts(p).sidebar): continue
-        d = str(Path(p.rel).parent)
-        if d == '.': top.append(p)
-        elif p.nm == 'index': idx_by_dir[d] = p
-        else: by_dir.setdefault(d, L()).append(p)
-    all_dirs = set(by_dir) | set(idx_by_dir)
-    all_dirs |= {a for d in all_dirs for a in _dirs(d)}
-    def _build(d): return Section(d, idx_by_dir.get(d), by_dir.get(d, L()), [_build(c) for c in all_dirs if str(Path(c).parent) == d])
-    return top.sorted(key=_key) + L(_build(d) for d in all_dirs if str(Path(d).parent) == '.').sorted(key=_key)
+        sec = root
+        for d in _dirs(p.rel):
+            if d not in by_dir:
+                by_dir[d] = Section(d, None, [])
+                sec.sections.append(by_dir[d])
+            sec = by_dir[d]
+        if sec is not root and p.nm == 'index': sec.index = p
+        else: sec.pages.append(p)
+    return root.children
 
 # %% #9058050d
 def relhref(src:str, dst:str):
@@ -183,10 +184,15 @@ def relhref(src:str, dst:str):
 
 
 # %% #be84047c
+def alias_path(a:str):
+    "The file an alias `a` names, relative to the site root"
+    p = Path(a.lstrip('/'))
+    return (p/'index.html' if a.endswith('/') or not p.suffix else p).as_posix()
+
 def _filter_nav_item(o, hidden):
     item = dict(o)
     url = urlsplit(item.get('href') or '')
-    if not (url.scheme or url.netloc) and url.path.lstrip('/') in hidden: item.pop('href', None)
+    if url.path and not (url.scheme or url.netloc) and alias_path(url.path) in hidden: item.pop('href', None)
     if 'children' in item: item['children'] = filter_nav(item['children'], hidden)
     if not item.get('href') and not item.get('children') and ('href' in o or 'children' in o): return None
     return item
@@ -315,18 +321,25 @@ class SiteSource:
     def __init__(
         self,
         root:str|Path,     # Source directory or project root
-        py_docs:bool=True  # Detect project manifest, package path, and project defaults?
+        py_docs:bool=True, # Detect project manifest, package path, and project defaults?
+        *, data:dict=None, # Parsed project manifest
+        pkg_path:str|Path=None, # Explicit package directory
     ):
         self.root = r = Path(root).expanduser().resolve()
-        hit = first((d, data) for d in ((r,) if (r/CFG_FILE).is_file() else (r, r.parent)) if (data := _code_data(d)) is not None) if py_docs else None
+        if data is None and py_docs:
+            roots = (r,) if (r/CFG_FILE).is_file() else (r,r.parent)
+            hit = first((d, info) for d in roots if (info := _code_data(d)) is not None)
+        else: hit = (r,data) if data is not None else None
         self.proj, self.data = hit or (None, {})
         self.work_dir, self.ship = (wd := self.proj or r), read_ship_cfg(wd, self.data)[0]
         docs = ship_src_dir(r, self.ship, self.data) if (self.proj == r or (r/CFG_FILE).is_file()) else r
         self.docs = None if self.proj and not docs.is_dir() else docs
         self.defaults = project_defaults(self.proj, self.data, self.ship) if self.proj else {}
         self.repo_blob = repo_blob_base(self.proj, self.data, self.ship) if self.proj else ''
-        try: self.pkg = find_pkg_path(self.proj, self.data, self.ship) if self.proj else None
-        except FileNotFoundError: self.pkg = None
+        if pkg_path is not None: self.pkg = Path(pkg_path).expanduser().resolve()
+        else:
+            try: self.pkg = find_pkg_path(self.proj, self.data, self.ship) if self.proj else None
+            except FileNotFoundError: self.pkg = None
 
     def output(
         self,
@@ -335,14 +348,21 @@ class SiteSource:
         "Resolve the site's output directory against its sources and project root"
         return resolve_output(self.docs, out or self.ship.get('output') or self.work_dir/DEFAULT_OUT, self.proj, (self.pkg,))
 
-    def discover(self, docs_dir=None, settings=None):
-        "Return the pages and module URLs for this project or standalone site without rendering."
+    def project_pages(self, docs_dir=None, settings=None, *, pages=None, scripts=True):
+        "Inventory source files, module pages and URLs without importing or executing the project."
         ship = self.ship if settings is None else settings
         if docs_dir: ddir = Path(docs_dir).expanduser().resolve()
         elif self.work_dir == self.root and ('ship_path' in ship or 'ship-path' in ship): ddir = ship_src_dir(self.root, ship)
         else: ddir = self.docs
-        if self.proj: return discover_project_pages(self.proj, ddir, self.pkg, ship.get('exclude'), self.data, ship)
-        return discover_pages(ddir, exclude=ship.get('exclude')), {}
+        excl = ship.get('exclude')
+        inputs = SiteFiles(ddir if pages is None else None, excl, scripts)
+        if pages is not None: inputs.pages = L(pages)
+        return ProjectPages(self.work_dir, inputs, self.pkg, excl, self.data, ship)
+
+    def discover(self, docs_dir=None, settings=None):
+        "Return the pages and module URLs for this project or standalone site without rendering."
+        project = self.project_pages(docs_dir, settings)
+        return (project.pages() if self.proj else project.inputs.pages), project.urls
 
 # %% #6e277ec6
 def _synth_proj_pages(proj, r, pages, settings, md=None):
@@ -357,15 +377,17 @@ def _synth_proj_pages(proj, r, pages, settings, md=None):
 class ProjectPages:
     "Page destinations, module URLs and sources for one project, before executing notebooks or scripts."
     def __init__(self, proj, inputs, pkg_path, excl, data, settings):
+        from pyskills.core import pkg_sources
         from fastship.doclinks import notebook_exports
-        from fastship.pydocs import py_page_specs
+        from fastship.pydocs import _module_pages
         self.inputs, self.proj, self.settings = inputs, Path(proj).expanduser().resolve(), settings
-        self.exports = notebook_exports(pkg_path, inputs) if pkg_path else {}
-        self.modules = py_page_specs(self.proj, pkg_path, pages=inputs.pages, excl=excl, data=data,
-            api_dir=settings.get('api_dir')) if pkg_path else {}
-        self.auto = [page for _,page in self.modules.values() if page.module_doc]
+        pkg = Path(pkg_path).resolve() if pkg_path else None
+        self.sources = {nm:(py,m) for nm,py,m in pkg_sources(pkg, pkg.name, public_only=False) if py} if pkg else {}
+        self.exports = notebook_exports(self.sources, inputs)
+        self.modules, self.auto = _module_pages(self, pkg and pkg.name, data=data, excl=L(excl))
         dests = {m:dest for m,(dest,_,_) in self.exports.items()} | {m:p.dest for m,(_,p) in self.modules.items()}
         self.urls = {m:Path(dest).with_suffix('.md').as_posix() for m,dest in dests.items()}
+        self.intro = _index_mdoc(inputs.notebooks.get(settings.get('readme_nb', 'index.ipynb')))
 
     def pages(self):
         "All selected pages, including API pages and synthetic indexes."
@@ -375,7 +397,10 @@ class ProjectPages:
 
 def discover_project_pages(proj, docs_dir=None, pkg_path=None, excl=None, data=None, settings=None):
     "Discover all project pages and module URLs without executing or importing the project."
-    project = ProjectPages(proj, SiteFiles(docs_dir, excl), pkg_path, excl, data, settings or {})
+    src = SiteSource(proj, pkg_path=pkg_path, data=data)
+    ship = src.ship | (settings or {})
+    if excl is not None: ship['exclude'] = excl
+    project = src.project_pages(docs_dir, ship)
     return project.pages(), project.urls
 
 # %% #778f6912
@@ -395,20 +420,18 @@ def _local_libs(data, pkg_nm):
 
 # %% #579a867f
 @patch
-def _proj_setup(src:SiteSource, settings, inputs, nbproc=None, mdproc=None):
-    from fastship.doclinks import DocLookup, _project_syms
-    project = ProjectPages(src.proj, inputs, src.pkg, settings.get('exclude'), src.data, settings)
+def _proj_setup(src:SiteSource, project, nbproc=None, mdproc=None):
+    from fastship.doclinks import _project_syms
     libs = _local_libs(src.data, src.pkg.name if src.pkg else None)
-    extra = _project_syms(project, src.repo_blob)
+    docs = DocProc(local_libs=libs, extra=_project_syms(project), repo_blob=src.repo_blob)
     proc = None if nbproc is False else nbproc
-    if nbproc is None and inputs.notebooks:
-        proc = DocProc(local_libs=libs, extra=extra)
-    lookup = DocLookup(strip_libs=libs or None, local_libs=libs, extra=extra) if (libs or extra) else None
+    if nbproc is None and project.inputs.notebooks: proc = docs
+    lookup = docs.nl if (libs or docs.extra) else None
     auto = [(page.rel, page.module_doc.render(lookup)) for page in project.auto]
     def md(txt, rel):
         if not (proc and rel.endswith('.ipynb')): txt = _linkify_md(txt, lookup)
         return mdproc(txt, rel) if mdproc else txt
-    return proc, md, auto, project.urls
+    return proc, md, auto
 
 # %% #1cb7d7cb
 @patch(cls_method=True)
@@ -428,9 +451,10 @@ def from_dir(
 @patch
 def read(src:SiteSource, cls=Site, nbproc=None, mdproc=None, scripts=True, n_workers=1, **settings):
     files, settings = L(settings.pop('files', None) or ()), {**src.defaults, **src.ship, **settings}
-    inputs = SiteFiles(src.docs, settings.get('exclude'), scripts)
-    proc, md, auto, mod_urls = src._proj_setup(settings, inputs, nbproc, mdproc) if src.proj else (
-        None if nbproc is False else nbproc, mdproc, [], {})
+    project = src.project_pages(settings=settings, scripts=scripts)
+    inputs = project.inputs
+    proc, md, auto = src._proj_setup(project, nbproc, mdproc) if src.proj else (
+        None if nbproc is False else nbproc, mdproc, [])
     pages, generated = inputs.render(proc, md, _exec_enabled(settings.get('execute')), n_workers)
     files = files + generated
     if src.proj:
@@ -442,7 +466,7 @@ def read(src:SiteSource, cls=Site, nbproc=None, mdproc=None, scripts=True, n_wor
     have = {f.dest for f in files} | set(inputs.paths)
     if 'llms.txt' not in have:
         from fastship.llms import _page_llms
-        llms_files, _ = _page_llms(src.proj, src.docs, src.pkg, site, mod_urls)
+        llms_files, _ = _page_llms(src, site, project)
         site.files += [GeneratedFile(nm, nm, body) for nm, body in llms_files.items() if nm not in have]
     return site
 
@@ -551,16 +575,15 @@ def _repo_url(self:Linker, tgt, p):
     return None
 
 # %% #c34437a1
-def alias_path(a:str):
-    "The file an alias `a` names, relative to the site root"
-    a = a.lstrip('/')
-    if not a: return 'index.html'
-    return a+'index.html' if a.endswith('/') else (a if Path(a).suffix else a+'.html')
-
 @patch(as_prop=True)
 def redirects(self:Site):
     "Map alias output paths to current page destinations"
-    return {alias_path(a): p.dest for p in self.pages for a in p.aliases}
+    targets = {}
+    for p in self.pages:
+        for a in p.aliases:
+            path = alias_path(a)
+            if targets.setdefault(path, p.dest)!=p.dest: raise ValueError(f"Redirects to {targets[path]} and {p.dest} collide at {path}")
+    return targets
 
 # %% #522af519
 def redirect_html(src:str, dst:str):
@@ -826,7 +849,7 @@ def page_head(
 
 # %% #48fa0f35
 @patch
-@delegates(Doc.to_html, but=['link'])
+@delegates(Doc.to_html, but=['link','toc'])
 def render_page(
     self:Site,
     pg:Page,       # Page to render in memory
@@ -835,12 +858,12 @@ def render_page(
     **kwargs       # Passed to `Doc.to_html`
 ):
     "Render `pg` to a full HTML document in memory, returning `(html, doc, missing)`"
-    text = pg.text.rstrip() + '\n\n' + self.render_listing(pg) if 'listing' in pg.meta else pg.text
+    listing = 'listing' in pg.meta
+    text = pg.text.rstrip() + '\n\n' + self.render_listing(pg) if listing else pg.text
     o, assets = self.opts(pg), set(assets)
     doc, lk = md2doc(text, math=o.math), self.linker(pg, assets=assets)
-    custom, rend = o.page_layout=='custom', doc.to_html(link=lk, **kwargs)
-    actions = [A('View as Markdown', cls='page-markdown', href=relhref(pg.dest, str(Path(pg.dest).with_suffix('.md'))))]
-    if pg.dest == 'index.html' and 'llms.txt' in assets: actions.append(P('LLM-optimized ', A('llms.txt', href='llms.txt'), cls='page-llms'))
+    custom = o.page_layout=='custom'
+    rend = doc.to_html(link=lk, toc=bool(o.toc) and not (custom or listing), **kwargs)
     name = self.settings.get('title')
     if name and pg.dest=='index.html' and not pg.meta.get('title') and '<h1' not in rend.html:
         title = ' - '.join(filter(None, [name, self.settings.get('tagline')]))
@@ -848,25 +871,31 @@ def render_page(
     else:
         title = f'{pg.title} - {name}' if name else pg.title
         heading = None if custom else doc.header(self.listing_href(pg))
-    content = (heading, rend)
-    side, label = (self.categories_nav(pg), 'Categories') if 'listing' in pg.meta else (rend.toc if o.toc else None, 'On this page')
-    body = to_xml(page_body(self.header(pg), self.navigation(pg), content, side, label, self.settings.get('footer', ''), custom,
-        actions=actions, full=o.page_layout=='full', discoverable=self.discoverable(pg), toc_depth=o.toc_depth), indent=False)
+    panels = {}
+    if not custom:
+        actions = [A('View as Markdown', cls='page-markdown', href=relhref(pg.dest, str(Path(pg.dest).with_suffix('.md'))))]
+        if pg.dest == 'index.html' and 'llms.txt' in assets: actions.append(P('LLM-optimized ', A('llms.txt', href='llms.txt'), cls='page-llms'))
+        panels = dict(navigation=self.navigation(pg), side=rend.toc, actions=actions, toc_depth=o.toc_depth)
+        if listing: panels.update(side=self.categories_nav(pg), side_label='Categories')
+    body = to_xml(page_body(self.header(pg), content=(heading, rend), footer=self.settings.get('footer'), page_layout=o.page_layout,
+        discoverable=self.discoverable(pg), **panels), indent=False)
     t = o.pagetitle or title
     return html_page(body, title=t, hl=kwargs.get('hl','spans'), head=self.page_head(pg, t, rend.html, head)), doc, lk.missing
 
 # %% #e48c90d8
 @patch
 def _generated(self:Site, pages):
-    "Index the files from render scripts and check their destinations before replacing a build."
-    destinations = {dest for p in pages for dest in (p.dest, str(Path(p.dest).with_suffix('.md')))}
-    files = {}
-    for f in self.files:
-        if f.dest in destinations: raise ValueError(f"Generated file {f.src} collides with a page at {f.dest}")
-        if f.dest in files: raise ValueError(f"Generated files {files[f.dest].src} and {f.src} collide at {f.dest}")
-        if f.dest in self.assets: raise ValueError(f"Generated file {f.src} collides with asset at {f.dest}")
-        files[f.dest] = f
-    return files
+    "Check output destinations before replacing a build and index the files from render scripts."
+    sources = dict.fromkeys(self.assets, 'Copied asset')
+    def claim(dest, src):
+        if dest in sources: raise ValueError(f"{sources[dest]} and {src} collide at {dest}")
+        sources[dest] = src
+    for p in pages:
+        claim(p.dest, p.rel)
+        claim(str(Path(p.dest).with_suffix('.md')), p.rel)
+    for dest, target in self.redirects.items(): claim(dest, f'redirect to {target}')
+    for f in self.files: claim(f.dest, f.src)
+    return {f.dest:f for f in self.files}
 
 @patch
 def _write_files(self:Site, out, pages, generated):
@@ -886,7 +915,7 @@ async def _build_search(out):
         return await idx.add_directory(str(out))
 
 @patch
-@delegates(Doc.to_html, but=['link'])
+@delegates(Doc.to_html, but=['link','toc'])
 def build(
     self:Site,
     out:str=None, # Output directory relative to cwd; defaults to the site's output setting

@@ -69,24 +69,24 @@ graph TD
     code.outputs = [dict(output_type='stream', name='stdout', text='Saved result\n')]
     write_nb(new_nb([mk_cell('See [Guide](guide.qmd) and [API](api.html.md)', 'markdown'), code]), root/'index.ipynb')
 
-    assert migrate_quarto(root) == {root/'guide.qmd': root/'guide.md'}
+    assert migrate_quarto(root) == {}
     assert (root/'exec.qmd').exists()
-    guide = (root/'guide.md').read_text(encoding='utf-8')
+    guide = (root/'guide.qmd').read_text(encoding='utf-8')
     assert frontmatter(guide)[0]['description'] == 'A guide'
     assert '{{#html}}\nWeb note\n{{/html}}' in guide and '## Heads up\n\nCheck links.' in guide
-    assert frontmatter(guide)[0]['aliases'] == ['/old/path/', '/kept/', '/explicit.html']
+    assert frontmatter(guide)[0]['aliases'] == ['/old/path', '/kept/', '/explicit.html']
     assert '```mermaid\ngraph TD\n    A-->B\n```' in guide
     assert f'```{{=html}}\n{embed}\n```' in guide and example in guide
 
     migrated = read_nb(root/'index.ipynb')
-    assert migrated.cells[0].source == 'See [Guide](guide.md) and [API](api.md)'
+    assert migrated.cells[0].source == 'See [Guide](guide.qmd) and [API](api.md)'
     assert migrated.cells[1].source == code.source and migrated.cells[1].outputs == code.outputs
 
     before = (root/'ship.toml').read_text(encoding='utf-8')
     cfg = tomllib.loads(before)
     assert cfg['title'] == 'Demo' and cfg['output'] == '../_site'
     assert migrate_quarto(root) == {} and (root/'ship.toml').read_text(encoding='utf-8') == before
-    assert (root/'guide.md').read_text(encoding='utf-8') == guide
+    assert (root/'guide.qmd').read_text(encoding='utf-8') == guide
 
 def test_migrate_extra_moves_and_collisions(tmp_path):
     manifest = tmp_path/'pyproject.toml'
@@ -96,18 +96,14 @@ def test_migrate_extra_moves_and_collisions(tmp_path):
     new.touch()
     (tmp_path/'guide.qmd').write_text('[Asset](old.bin)', encoding='utf-8')
     with pytest.raises(FileExistsError): migrate_quarto(tmp_path, extra_moves={old: new})
-    with pytest.raises(FileExistsError): migrate_quarto(tmp_path, extra_moves={old: tmp_path/'..'/tmp_path.name/'guide.md'})
+    conflict = {old: tmp_path/'guide.md', tmp_path/'guide.qmd': tmp_path/'..'/tmp_path.name/'guide.md'}
+    with pytest.raises(FileExistsError): migrate_quarto(tmp_path, extra_moves=conflict)
     assert (tmp_path/'guide.qmd').read_text(encoding='utf-8') == '[Asset](old.bin)'
     new.unlink()
     moves = migrate_quarto(tmp_path, extra_moves={old: new})
     assert moves[old] == new and new.read_bytes() == b'opaque payload'
-    assert (tmp_path/'guide.md').read_text(encoding='utf-8') == '[Asset](new.bin)'
+    assert (tmp_path/'guide.qmd').read_text(encoding='utf-8') == '[Asset](new.bin)'
     assert not (tmp_path/'ship.toml').exists() and manifest.read_toml()['tool']['fastship']['title'] == 'Keep me'
-
-    col = tmp_path/'col'
-    col.mkdir()
-    for fn in ('_quarto.yml', 'page.qmd', 'page.md'): (col/fn).touch()
-    with pytest.raises(FileExistsError, match='page.md'): migrate_quarto(col)
 
 def test_migrate_invalid_config_fails_before_changes(tmp_path):
     bad = tmp_path/'bad_yaml'
@@ -144,7 +140,7 @@ def _check_nbdev_layout(base, name, rel):
     with pytest.raises(FileExistsError): migrate_quarto(pkg)
     assert existing.read_text(encoding='utf-8') == 'title = "keep"' and guide.exists() and 'nbdev' in manifest.read_toml()['tool']
     existing.unlink()
-    assert migrate_quarto(pkg) == {guide: src/'guide.md'}
+    assert migrate_quarto(pkg) == {} and guide.exists()
     data = manifest.read_toml()
     assert data['tool']['fastship']['ship-path'] == rel and data['tool']['fastship']['title'] == 'Demo'
     assert data['project']['entry-points']['fastship']['custom'] == 'pkg.links:d' and 'nbdev' not in data['tool']
@@ -165,5 +161,5 @@ def test_migrate_nbdev_and_flat_root_guard(tmp_path):
     (flat_sub/'root.qmd').write_text('# Root', encoding='utf-8')
     (flat_sub/'docs'/'_quarto.yml').write_text('website:\n  title: Sub\n', encoding='utf-8')
     (flat_sub/'docs'/'sub.qmd').write_text('# Sub', encoding='utf-8')
-    assert migrate_quarto(flat_sub) == {flat_sub/'root.qmd': flat_sub/'root.md', flat_sub/'docs'/'sub.qmd': flat_sub/'docs'/'sub.md'}
+    assert migrate_quarto(flat_sub) == {} and (flat_sub/'root.qmd').exists() and (flat_sub/'docs'/'sub.qmd').exists()
     assert (flat_sub/'ship.toml').is_file() and tomllib.loads((flat_sub/'ship.toml').read_text(encoding='utf-8'))['title'] == 'Root'

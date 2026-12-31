@@ -104,9 +104,9 @@ def add_links(cell, nl=None):
 
 # %% #809e9225
 def add_fold(cell):
-    "Add `code-fold` to `exports` cells"
+    "Set the default source fold and label for `exports` cells"
     if cell.cell_type != 'code' or 'exports' not in cell.directives_: return
-    cell.source = f'#| code-fold: show\n#| code-summary: "Exported source"\n{cell.source}'
+    cell.directives = {'code-fold':'show', 'code-summary':'Exported source'} | cell.directives
 
 # %% #84073fa6-5907-41f2-b8b8-568a96112fbd
 _re_ansi_escape = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
@@ -157,14 +157,10 @@ def rm_export(cell):
 # %% #2d9a0a30
 _re_showdoc = re.compile(r'^show_doc\s*\(', re.MULTILINE)
 def _is_showdoc(cell): return cell['cell_type'] == 'code' and _re_showdoc.search(cell.source)
-def _add_directives(cell, d):
-    for k,v in d.items():
-        if not re.findall(fr'#\| *{k}:', cell.source): cell.source = f'#| {k}: {v}\n' + cell.source
 
 def clean_show_doc(cell):
-    "Remove ShowDoc input cells"
-    if not _is_showdoc(cell): return
-    _add_directives(cell, {'output':'asis','echo':'false'})
+    "Show the output of `show_doc` without the call unless the cell specifies otherwise"
+    if _is_showdoc(cell): cell.directives = {'output':'asis', 'echo':'false'} | cell.directives
 
 # %% #6ebda551
 def ast_contains(trees, types, recurse=True):

@@ -41,7 +41,8 @@ def _src(c): return c.source_without_directives() if c is not None else ''
 
 def _srcdict(nb, f=noop):
     "Dict of cell id->`f(cell)`, with positional fallback ids for pre-4.5 notebooks"
-    return {c.get('id', f'c{c.idx_}'): f(c) for c in nb.cells}
+    def key(c): return f'@{c.idx_}' if c.id==c.get('generated_id_') else c.id
+    return {key(c): f(c) for c in nb.cells}
 
 # %% #17749428
 def _dtag(c): return ' '+tag if (tag := dir_tag(c)) else ''

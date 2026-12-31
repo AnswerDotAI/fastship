@@ -104,11 +104,10 @@ def source_files(
     "Paths relative to `root` of the files a site publishes: not hidden, not gitignored, not `ship.toml`, and not matching `exclude`"
     root = Path(root).expanduser()
     ign,exclude = _git_ignored(root),L(exclude)
-    def rel(p, nm): return Path(p, nm).relative_to(root).as_posix()
-    def skip(p, nm):
-        r = rel(p, nm)
-        return r in ign or _excluded(r, exclude)
-    return L(walk(root, keep_file=lambda p,nm: not skip(p, nm) and rel(p, nm)!=CFG_FILE, skip_folder=skip, func=rel))
+    def rel(e): return Path(e).relative_to(root).as_posix()
+    def skip(r): return r in ign or _excluded(r, exclude)
+    paths = walk(root, skip_folder=lambda e: skip(rel(e)), func=rel)
+    return L(r for r in paths if r != CFG_FILE and not skip(r))
 
 def _is_script(p): return p.suffix=='.py' and len(p.suffixes)>=2
 
@@ -142,20 +141,21 @@ class DocProc:
         strip_libs=None, # Package names stripped for bare symbol lookups (defaults to `local_libs`)
         extra=None,      # Optional live `{mod: {sym: (doc_path, py_path)}}` map for hand-written `.py` modules
         incl_libs=None,  # Optional package names restricting entry-point loading
+        repo_blob:str=None, # Source URL base for the Python paths in `extra`
     ):
-        self.local_libs = tuple(local_libs or ())
-        self.strip_libs, self.extra, self.incl_libs, self._nl = strip_libs, extra, incl_libs, None
+        local_libs = tuple(local_libs or ())
+        store_attr()
+        self._nl = None
 
     @property
     def nl(self):
         if self._nl is None:
             from fastship.doclinks import DocLookup
             strip = self.local_libs or None if self.strip_libs is None else self.strip_libs
-            self._nl = DocLookup(strip_libs=strip, incl_libs=self.incl_libs, local_libs=self.local_libs, extra=self.extra)
+            self._nl = DocLookup(strip_libs=strip, incl_libs=self.incl_libs, local_libs=self.local_libs, extra=self.extra, repo_blob=self.repo_blob)
         return self._nl
 
-    def __getstate__(self): return (self.local_libs, self.strip_libs, self.extra, self.incl_libs)
-    def __setstate__(self, st): self.local_libs, self.strip_libs, self.extra, self.incl_libs, self._nl = (*st, None)
+    def __getstate__(self): return vars(self) | {'_nl': None}
 
     def __call__(self, nb):
         from fastship.doclinks import _use_lookup
